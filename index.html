@@ -1,0 +1,2078 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Çapraz Okuma Çözücü — Kağıt-Kalem Bulmacaları</title>
+<meta name="claude:search" content="Kağıt-kalem mantık bulmacaları için çözücü: Sudoku, Kakuro, Futoshiki, Kendoku, Çit (Slitherlink), Patika, ABC Bağlama, Pentomino, Numbers, Colours, Metaforms ve diğerleri. Bulmacayı ızgaraya girersiniz; program tüm çözümleri sayar, tek mi çift mi çözüm olduğunu söyler ve çözümü adım adım anlatır. Çapraz okuma ve cevap anahtarı denetimi için.">
+<style>
+:root { --mavi:#1f5fbf; --yesil:#1e8a4c; --kirmizi:#c62f2f; --turuncu:#c47f17; --gri:#6b7280; --kenar:#d9dde3; --zemin:#f5f6f8; }
+* { box-sizing: border-box; }
+body { margin:0; font-family: "Segoe UI", system-ui, sans-serif; color:#1d232b; background:var(--zemin); font-size:15px; }
+header { background:#24303f; color:#fff; padding:12px 20px; display:flex; align-items:baseline; gap:14px; }
+header h1 { font-size:20px; margin:0; font-weight:600; }
+header span { opacity:.75; font-size:13px; }
+main { display:grid; grid-template-columns: 330px 1fr; gap:18px; padding:18px; align-items:start; }
+.panel { background:#fff; border:1px solid var(--kenar); border-radius:10px; padding:14px 16px; }
+.panel h2 { font-size:14px; text-transform:uppercase; letter-spacing:.04em; color:var(--gri); margin:14px 0 8px; }
+.panel h2:first-child { margin-top:0; }
+select, input[type=text], input[type=number] { font:inherit; padding:6px 8px; border:1px solid #c5cbd3; border-radius:6px; width:100%; }
+.satir { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
+.satir label { white-space:nowrap; font-size:14px; color:#374151; }
+.araclar label { display:flex; gap:8px; align-items:center; padding:6px 8px; border-radius:6px; cursor:pointer; font-size:14px; }
+.araclar label:hover { background:#f0f3f7; }
+.araclar input:checked + span { font-weight:600; color:var(--mavi); }
+button { font:inherit; padding:8px 12px; border-radius:7px; border:1px solid #c5cbd3; background:#fff; cursor:pointer; }
+button:hover { background:#f0f3f7; }
+button.ana { background:var(--mavi); color:#fff; border-color:var(--mavi); font-weight:600; font-size:16px; width:100%; padding:11px; }
+button.ana:hover { background:#174c9c; }
+.dugmeler { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.ipucu { font-size:13px; color:var(--gri); line-height:1.45; margin:6px 0; }
+.palet { display:flex; flex-wrap:wrap; gap:4px; margin:6px 0; }
+.palet button { width:30px; height:30px; padding:0; font-size:12px; font-weight:600; }
+.palet button.secili { outline:3px solid var(--mavi); }
+.secenekler { display:grid; grid-template-columns: 1fr 1fr; gap:6px; }
+.secenekler div { display:flex; align-items:center; gap:4px; }
+.secenekler b { width:18px; }
+#tahtaKutu { display:flex; flex-direction:column; align-items:flex-start; gap:10px; }
+#tahta { user-select:none; touch-action:none; }
+#secBilgi { font-size:14px; min-height:20px; }
+.hata { background:#fdecec; border:1px solid #f3b4b4; color:#8a1f1f; padding:10px 12px; border-radius:8px; }
+.karar { border-radius:10px; padding:14px 18px; font-size:20px; font-weight:700; margin-bottom:12px; }
+.karar small { display:block; font-size:14px; font-weight:400; margin-top:4px; }
+.karar.tek { background:#e7f6ec; color:#14532d; border:2px solid #5cb97f; }
+.karar.cift { background:#fdecec; color:#7f1d1d; border:2px solid #e07070; }
+.karar.yok { background:#fff4e0; color:#7c4a03; border:2px solid #e0a650; }
+.cozumler { display:flex; flex-wrap:wrap; gap:16px; margin:10px 0; }
+.cozumler figure { margin:0; background:#fff; border:1px solid var(--kenar); border-radius:8px; padding:8px; }
+.cozumler figcaption { font-size:13px; font-weight:600; margin-bottom:4px; }
+.cevapKutu { background:#fff; border:1px solid var(--kenar); border-radius:8px; padding:10px 14px; margin:10px 0; line-height:1.6; }
+.adimlar { counter-reset: adim; }
+.adim { display:grid; grid-template-columns: 1fr auto; gap:12px; background:#fff; border:1px solid var(--kenar); border-radius:8px; padding:10px 12px; margin:8px 0; page-break-inside: avoid; }
+.adim .no { font-weight:700; color:var(--mavi); margin-right:6px; }
+.etiket { display:inline-block; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.03em; padding:2px 7px; border-radius:10px; margin-right:6px; vertical-align:1px; }
+.e-Tek.aday, .e-tekaday { background:#e3edfb; color:#1f4f99; }
+.e-tekyer { background:#e6f4ea; color:#1e6b3c; }
+.e-dizilis { background:#f3e8fd; color:#6b2fa0; }
+.e-deneme { background:#fff1dc; color:#8a5300; }
+.dal { border-left:4px solid var(--turuncu); padding-left:12px; margin:12px 0; }
+.dal-baslik { font-weight:600; background:#fff8ea; border-radius:6px; padding:8px 10px; }
+.ihtimal { border:1px dashed #d4b06a; border-radius:8px; padding:6px 10px; margin:10px 0; }
+.ihtimal > h4 { margin:4px 0 6px; font-size:15px; }
+.sonuc { font-weight:600; padding:8px 10px; border-radius:6px; margin-top:6px; }
+.sonuc.ok { background:#e7f6ec; color:#14532d; }
+.sonuc.no { background:#fdecec; color:#7f1d1d; }
+.sonuc.sinir { background:#f1f2f4; color:#374151; }
+.kurallar { font-size:14px; line-height:1.5; }
+.gizle { display:none; }
+#sonuc h3 { margin:18px 0 6px; }
+@media print {
+  header, #solPanel, .yazdirma { display:none !important; }
+  main { display:block; padding:0; }
+  body { background:#fff; }
+  .panel { border:none; padding:0; }
+}
+</style>
+</head>
+<body>
+<header><h1>Çapraz Okuma Çözücü</h1><span>Kağıt-kalem bulmacalarında tek çözüm denetimi ve adım adım çözüm</span></header>
+<main>
+  <section class="panel" id="solPanel">
+    <h2>1. Bulmaca türü</h2>
+    <select id="tur"></select>
+    <div class="satir" style="margin-top:8px">
+      <label id="boyutEt">Boyut</label><select id="boyut"></select>
+      <label id="sutunEt" class="gizle">×</label><select id="sutun" class="gizle"></select>
+    </div>
+    <div id="ekAyar"></div>
+    <div class="dugmeler">
+      <button id="ornek">Örnek yükle</button>
+      <button id="temizle">Tahtayı temizle</button>
+    </div>
+    <h2>2. Soruyu gir</h2>
+    <div class="araclar" id="araclar"></div>
+    <div id="paletKutu" class="gizle">
+      <div class="ipucu">Bir renk seçin, hücrelerin üzerinde basılı tutup sürükleyin.</div>
+      <div class="palet" id="palet"></div>
+    </div>
+    <div class="ipucu" id="aracIpucu"></div>
+    <div id="girdiKutu" class="gizle">
+      <div class="satir"><label id="girdiEt">Değer</label><input type="text" id="girdi" autocomplete="off"></div>
+    </div>
+    <h2>3. Soru ve şıklar (isteğe bağlı)</h2>
+    <div class="ipucu">"Sorulan hücreler" aracıyla ? hücrelerini işaretleyin. Sayılı türlerde toplamları, diğerlerinde sıralı deseni (D/B, G/B) şıklarla karşılaştırırım.</div>
+    <div class="secenekler" id="secenekler"></div>
+    <h2>4. Çöz</h2>
+    <button class="ana" id="cozBtn">Bütün çözümleri ara ve adım adım çöz</button>
+    <div class="dugmeler">
+      <button id="kaydet">Soruyu dosyaya kaydet</button>
+      <button id="ac">Dosyadan aç</button>
+      <input type="file" id="dosya" accept=".json" class="gizle">
+    </div>
+  </section>
+  <section>
+    <div class="panel" id="tahtaKutu">
+      <div id="secBilgi"></div>
+      <div id="tahta"></div>
+    </div>
+    <div class="panel" id="sonuc" style="margin-top:18px"><div class="ipucu">Soruyu girip <b>Çöz</b>'e basın. Sonuç ve adım adım çözüm burada görünecek.</div></div>
+  </section>
+</main>
+<script>
+// Çapraz Okuma Çözücü — motor (arayüzden bağımsız; tarayıcıda ve node'da çalışır)
+// Her bulmaca türü bir "model"e çevrilir: hücreler + aday kümeleri + kurallar.
+// 1) tumCozumler: bütün olasılıkları dener, kaç çözüm olduğunu kesin söyler.
+// 2) adimAdim: öğrencinin çözeceği gibi gerekçeli adımlarla çözer; tıkanınca ihtimallere ayırır.
+(function (KOK) {
+  'use strict';
+  const HARF = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const bitSay = (m) => { let k = 0; while (m) { m &= m - 1; k++; } return k; };
+  const degs = (m) => { const R = []; for (let v = 0; m >> v; v++) if ((m >> v) & 1) R.push(v); return R; };
+  const tekDeg = (m) => (m && !(m & (m - 1)) ? 31 - Math.clz32(m) : -1);
+  const aralik = (a, b) => { let m = 0; for (let v = a; v <= b; v++) m |= 1 << v; return m; };
+  const veVirgul = (L) => (L.length <= 1 ? L.join('') : L.slice(0, -1).join(', ') + ' ve ' + L[L.length - 1]);
+
+  // ------------------------------------------------------------------ model
+  function yeniModel(R, C, bas, ikili, degAd, degMetin) {
+    return { R, C, N: R * C, bas, ikili, degAd, degMetin: degMetin || degAd, kisit: [], son: null, kismi: null, aktif: null };
+  }
+  const hAd = (M, i) => (M.adlar ? M.adlar[i] : HARF[i % M.C] + (Math.floor(i / M.C) + 1));
+  // yer: "B3 hücresi" ya da özel ad ("B3 üst kenarı"); dm/da: hücreye göre değer adı (piramitte daire rakamı)
+  const yer = (M, i) => (M.adlar ? M.adlar[i] : hAd(M, i) + ' hücresi');
+  const dm = (M, i, v) => (M.degMetinH ? M.degMetinH(i, v) : M.degMetin(v));
+  const da = (M, i, v) => (M.degAdH ? M.degAdH(i, v) : M.degAd(v));
+  function bitir(M) {
+    M.hk = Array.from({ length: M.N }, () => []);
+    M.kisit.forEach((k, i) => { k.id = i; k.hs = new Set(k.h); k.h.forEach((h) => M.hk[h].push(i)); });
+    // diziliş grupları: kosul/sayi kuralı (+ hücreleri onun içinde kalan bütün kurallar)
+    const gor = new Map();
+    for (const k of M.kisit) {
+      if (!(k.k === 'kosul' || k.k === 'sayi')) continue;
+      const anahtar = k.h.slice().sort((a, b) => a - b).join(',');
+      if (gor.has(anahtar)) continue;
+      const h = k.h.slice(), pos = new Map(h.map((x, i) => [x, i]));
+      const tam = M.kisit.filter((z) => z.h.every((x) => pos.has(x)));
+      const kesisen = M.kisit.filter((z) => !tam.includes(z) && (z.k === 'farkli' || z.k === 'enCokBir') && z.h.filter((x) => pos.has(x)).length > 1)
+        .map((z) => ({ k: z.k, ix: z.h.filter((x) => pos.has(x)).map((x) => pos.get(x)) }));
+      const g = { ana: tam.filter((z) => z.k === 'kosul' || z.k === 'sayi'), h, tam: tam.map((z) => ({ z, ix: z.h.map((x) => pos.get(x)) })), kesisen };
+      g.tam.forEach((t) => { t.son = Math.max(...t.ix); });
+      gor.set(anahtar, g);
+    }
+    M.gruplar = [...gor.values()];
+    return M;
+  }
+  function baslangic(M) {
+    const st = { d: M.bas.slice(), yaz: new Array(M.N).fill(false) };
+    if (M.aktif) for (let i = 0; i < M.N; i++) if (!M.aktif[i]) { st.d[i] = 1; st.yaz[i] = true; }
+    return st;
+  }
+  const kopya = (st) => ({ d: st.d.slice(), yaz: st.yaz.slice() });
+  const bitti = (M, st) => st.yaz.every(Boolean);
+
+  // ------------------------------------------------------------------ yayılım (kendiliğinden olan silmeler)
+  // Yerleşen hücrenin değeri aynı satır/sütun/bölgeden silinir; yıldız/gemi komşuları boşalır.
+  function yay(M, st, kuyruk, sessiz) {
+    const otomatik = (j) => {
+      if (st.yaz[j]) return;
+      const v = tekDeg(st.d[j]);
+      if (v >= 0 && (sessiz || (M.ikili && v === 0))) { st.yaz[j] = true; kuyruk.push(j); }
+    };
+    while (kuyruk.length) {
+      const i = kuyruk.pop(), v = tekDeg(st.d[i]);
+      if (v < 0) continue;
+      for (const ki of M.hk[i]) {
+        const k = M.kisit[ki];
+        if (k.k === 'farkli') {
+          for (const j of k.h) if (j !== i && st.d[j] & (1 << v)) { st.d[j] &= ~(1 << v); if (!st.d[j]) return false; otomatik(j); }
+        } else if (k.k === 'enCokBir' && v === 1) {
+          for (const j of k.h) if (j !== i && st.d[j] & 2) { st.d[j] &= ~2; if (!st.d[j]) return false; otomatik(j); }
+        } else if (k.k === 'sayi' && v === 1) {
+          const kon = k.h.filter((j) => st.yaz[j] && st.d[j] === 2).length;
+          if (kon > k.adet) return false;
+          if (kon === k.adet) for (const j of k.h) if (!st.yaz[j] && st.d[j] & 2) { st.d[j] &= ~2; if (!st.d[j]) return false; otomatik(j); }
+        }
+      }
+    }
+    return true;
+  }
+  function yerlestir(M, st, i, v, kuyruk) { st.d[i] = 1 << v; st.yaz[i] = true; kuyruk.push(i); }
+
+  // ------------------------------------------------------------------ çelişki
+  function celiskiBul(M, st) {
+    for (let i = 0; i < M.N; i++) if (!st.d[i]) return { metin: `${yer(M, i)} için ${M.ikili ? 'bir seçenek' : 'yazılabilecek değer'} kalmıyor.`, h: [i] };
+    for (const k of M.kisit) {
+      if (k.k === 'farkli' && k.tam) {
+        for (const v of degs(k.tam)) if (!k.h.some((j) => st.d[j] & (1 << v))) return { metin: `${k.ad} içinde ${M.degMetin(v)} yazılacak yer kalmıyor.`, h: k.h };
+        for (const v of degs(k.tam)) { const yer = k.h.filter((j) => st.yaz[j] && st.d[j] === 1 << v); if (yer.length > 1) return { metin: `${k.ad} içinde iki tane ${M.degMetin(v)} oluyor.`, h: yer }; }
+      } else if (k.k === 'sayi') {
+        const kon = k.h.filter((j) => st.yaz[j] && st.d[j] === 2).length, ola = k.h.filter((j) => st.d[j] & 2).length;
+        if (kon > k.adet) return { metin: `${k.ad} içinde ${k.adet} ${M.degMetin(1)} olmalı ama ${kon} oluyor.`, h: k.h };
+        if (ola < k.adet) return { metin: `${k.ad} içinde ${k.adet} ${M.degMetin(1)} olmalı ama yalnız ${ola} yer kalıyor.`, h: k.h };
+      } else if (k.k === 'enCokBir') {
+        if (k.h.filter((j) => st.yaz[j] && st.d[j] === 2).length > 1) return { metin: `${veVirgul(k.h.map((j) => hAd(M, j)))} birbirine değiyor.`, h: k.h };
+      } else if (k.k === 'kosul') {
+        if (k.h.every((j) => st.yaz[j])) { const v = k.h.map((j) => tekDeg(st.d[j])); if (!k.test(v)) return { metin: `${k.ad}: ${k.metin} kuralı sağlanmıyor.`, h: k.h }; }
+      }
+    }
+    if (M.kismi) { const e = M.kismi(st); if (e) return e; }
+    return null;
+  }
+
+  // ------------------------------------------------------------------ diziliş sayma (bir kuralın hücrelerine uyan bütün yazılışlar)
+  function sirala(M, st, g, sinir) {
+    const n = g.h.length, ds = g.h.map((h) => st.d[h]), val = new Array(n), destek = new Array(n).fill(0), ornek = [];
+    let adet = 0, adim = 0, tasti = false;
+    const sonBuradaBiten = Array.from({ length: n }, () => []);
+    g.tam.forEach((t) => sonBuradaBiten[t.son].push(t));
+    const kesPos = Array.from({ length: n }, () => []);
+    g.kesisen.forEach((ks) => ks.ix.forEach((p) => kesPos[p].push(ks)));
+    g.tam.forEach((t) => { if (t.z.k === 'farkli' || t.z.k === 'enCokBir') t.ix.forEach((p) => kesPos[p].push({ k: t.z.k, ix: t.ix })); });
+    const tamUy = (t) => {
+      const v = t.ix.map((p) => val[p]), z = t.z;
+      if (z.k === 'kosul') return z.test(v);
+      if (z.k === 'sayi') return v.filter((x) => x === 1).length === z.adet - z.h.filter((x, i) => false).length;
+      if (z.k === 'farkli') return new Set(v).size === v.length;
+      if (z.k === 'enCokBir') return v.filter((x) => x === 1).length <= 1;
+      return true;
+    };
+    const sayiOn = g.tam.filter((t) => t.z.k === 'sayi');
+    const git = (p) => {
+      if (tasti) return;
+      if (++adim > sinir) { tasti = true; return; }
+      if (p === n) { adet++; for (let i = 0; i < n; i++) destek[i] |= 1 << val[i]; if (ornek.length < 8) ornek.push(val.slice()); return; }
+      for (const v of degs(ds[p])) {
+        val[p] = v;
+        let ok = true;
+        for (const ks of kesPos[p]) {
+          for (const q of ks.ix) if (q < p && (ks.k === 'farkli' ? val[q] === v : v === 1 && val[q] === 1)) { ok = false; break; }
+          if (!ok) break;
+        }
+        if (ok) for (const t of sayiOn) { let s = 0; for (const q of t.ix) if (q <= p && val[q] === 1) s++; if (s > t.z.adet) { ok = false; break; } }
+        if (ok) for (const t of sonBuradaBiten[p]) if (!tamUy(t)) { ok = false; break; }
+        if (ok) git(p + 1);
+        if (tasti) return;
+      }
+    };
+    git(0);
+    return tasti ? null : { adet, destek, ornek };
+  }
+
+  // ------------------------------------------------------------------ teknikler (ham sonuç + açıklama)
+  function farkliNeden(M, st, i) {
+    // hücrenin satır/sütun/bölgesindeki yazılı değerler
+    const P = [];
+    for (const ki of M.hk[i]) {
+      const k = M.kisit[ki];
+      if (k.k !== 'farkli') continue;
+      const v = [...new Set(k.h.filter((j) => j !== i && st.yaz[j]).map((j) => tekDeg(st.d[j])))].sort((a, b) => a - b);
+      if (v.length) P.push(`${k.ad} içinde ${veVirgul(v.map(M.degMetin))}`);
+    }
+    return P;
+  }
+  function tekAday(M, st) {
+    let en = -1;
+    for (let i = 0; i < M.N; i++) if (!st.yaz[i] && tekDeg(st.d[i]) >= 0) { en = i; break; }
+    if (en < 0) return null;
+    const v = tekDeg(st.d[en]), P = farkliNeden(M, st, en);
+    // komşulardaki yazılı değerlerle açıklanamayan elenmiş adaylar
+    let gorulen = 1 << v;
+    for (const ki of M.hk[en]) { const k = M.kisit[ki]; if (k.k === 'farkli') for (const j of k.h) if (j !== en && st.yaz[j]) gorulen |= st.d[j]; }
+    const onceki = degs(M.bas[en] & ~gorulen);
+    const metin = M.ikili
+      ? (M.kesinMetin ? M.kesinMetin(en, v) : `${yer(M, en)} ${dm(M, en, v)} olmak zorunda`) + ' (başka ihtimal kalmadı).'
+      : M.adlar ? `${yer(M, en)} için geriye yalnız ${dm(M, en, v)} kalıyor${onceki.length ? ` (${veVirgul(onceki.map((x) => dm(M, en, x)))} önceki adımlarda elenmişti)` : ''}.`
+      : `${hAd(M, en)} hücresine ${M.degMetin(v)} yazılır: ${P.length ? P.join('; ') + ' var' : ''}${onceki.length ? (P.length ? '; ' : '') + veVirgul(onceki.map(M.degMetin)) + ' daha önceki adımlarda elenmişti' : ''}${P.length || onceki.length ? '; ' : ''}bu hücre için geriye yalnız ${M.degMetin(v)} kalıyor.`;
+    return { tur: 'Tek aday', metin, ozet: `${hAd(M, en)}=${da(M, en, v)}`, koy: [[en, v]], vurgu: [en] };
+  }
+  function tekYer(M, st) {
+    for (const k of M.kisit) {
+      if (k.k === 'farkli' && k.tam) {
+        for (const v of degs(k.tam)) {
+          const yer = k.h.filter((j) => st.d[j] & (1 << v));
+          if (yer.length === 1 && !st.yaz[yer[0]]) {
+            const i = yer[0];
+            return { tur: 'Tek yer', metin: `${k.ad} içinde ${M.degMetin(v)} yalnız ${hAd(M, i)} hücresine yazılabilir; diğer boş hücrelere ${M.degMetin(v)} gelemez.`, ozet: `${hAd(M, i)}=${M.degAd(v)}`, koy: [[i, v]], vurgu: k.h.filter((j) => !st.yaz[j]) };
+          }
+        }
+      } else if (k.k === 'sayi') {
+        const kon = k.h.filter((j) => st.yaz[j] && st.d[j] === 2).length, bos = k.h.filter((j) => !st.yaz[j] && st.d[j] & 2), gerek = k.adet - kon;
+        if (gerek > 0 && bos.length === gerek) {
+          return { tur: 'Tek yer', metin: `${k.ad} içinde ${k.adet} ${M.degMetin(1)} olmalı${kon ? ` (${kon} tanesi belli)` : ''}; geriye tam ${gerek} uygun yer kaldı: ${veVirgul(bos.map((j) => hAd(M, j)))}. Hepsi ${M.degMetin(1)} olur.`, ozet: bos.map((j) => hAd(M, j) + '=' + M.degAd(1)).join(', '), koy: bos.map((j) => [j, 1]), vurgu: k.h };
+        }
+      }
+    }
+    return null;
+  }
+  function dizilisDene(M, st) {
+    let en = null;
+    for (const g of M.gruplar) {
+      if (g.h.every((h) => st.yaz[h])) continue;
+      const r = sirala(M, st, g, 30000);
+      if (!r) continue;
+      if (r.adet === 0) return { tur: 'Diziliş', metin: `${grupAd(g)}: ${grupKural(g)} kuralına uyan hiçbir diziliş kalmıyor.`, ozet: `${grupAd(g)} olmuyor`, cel: true, vurgu: g.h, koy: [], sil: [] };
+      const sil = [];
+      g.h.forEach((h, i) => { const fazla = st.d[h] & ~r.destek[i]; if (fazla) sil.push([h, fazla]); });
+      if (!sil.length) continue;
+      const puan = r.adet * 10 - sil.length;
+      if (!en || puan < en.puan) en = { g, r, sil, puan };
+    }
+    if (!en) return null;
+    const { g, r, sil } = en;
+    const silMetin = sil.map(([h, m]) => `${hAd(M, h)} ≠ ${degs(m).map((x) => da(M, h, x)).join(', ')}`);
+    let liste = '';
+    if (r.adet <= 4) liste = ' Bunlar: ' + r.ornek.map((o) => '[' + o.map(M.degAd).join(' ') + ']').join(', ') + ' (sırayla ' + g.h.map((h) => hAd(M, h)).join(' ') + ').';
+    const ana = g.ana[0];
+    let metin = (ana.anlat && ana.anlat(st, sil)) || `${grupAd(g)}: ${grupKural(g)}. Şu ana kadar bilinenlerle bu kurala uyan ${r.adet} diziliş var.${liste} Hiçbirinde şunlar yok: ${silMetin.join('; ')}.`;
+    return { tur: 'Diziliş', metin, ozet: silMetin.join(', '), sil, koy: [], vurgu: g.h };
+  }
+  const grupAd = (g) => g.ana[0].ad;
+  const grupKural = (g) => g.ana.map((k) => k.metin).filter(Boolean).join(', ');
+
+  // adımı uygula; yeni kesinleşen hücreleri bildir
+  function uygula(M, st, s) {
+    const kuyruk = [], yeni = [];
+    for (const [h, v] of s.koy || []) { if (!st.yaz[h]) yeni.push(h); yerlestir(M, st, h, v, kuyruk); }
+    for (const [h, m] of s.sil || []) {
+      st.d[h] &= ~m;
+      if (!st.yaz[h] && tekDeg(st.d[h]) >= 0) { st.yaz[h] = true; kuyruk.push(h); yeni.push(h); }
+    }
+    const ok = yay(M, st, kuyruk, false);
+    return { ok, yeni };
+  }
+
+  // ------------------------------------------------------------------ mantıkla çözme (adım adım)
+  function mantik(M, st, opt) {
+    const adimlar = [];
+    const t0 = Date.now();
+    const kayit = (s, yeni) => {
+      if (yeni && yeni.length && s.tur === 'Diziliş') {
+        const L = yeni.filter((h) => !M.ikili || tekDeg(st.d[h]) === 1).map((h) => `${hAd(M, h)} = ${dm(M, h, tekDeg(st.d[h]))}`);
+        if (L.length) s.metin += ` Böylece ${veVirgul(L)} kesinleşir.`;
+      }
+      s.d = st.d.slice(); s.yaz = st.yaz.slice(); s.yeni = yeni || [];
+      adimlar.push(s);
+    };
+    let c = celiskiBul(M, st);
+    if (c) return { adimlar, durum: 'celiski', celiski: c, st };
+    while (adimlar.length < opt.maxAdim) {
+      if (bitti(M, st)) {
+        const e = M.son && M.son(st.d.map(tekDeg));
+        if (e) return { adimlar, durum: 'celiski', celiski: { metin: e, h: [] }, st };
+        return { adimlar, durum: 'cozuldu', st };
+      }
+      let s = tekAday(M, st) || tekYer(M, st) || dizilisDene(M, st);
+      if (!s && opt.deneme && Date.now() - t0 < opt.sure) s = deneme(M, st, opt);
+      if (!s) return { adimlar, durum: 'tikandi', st };
+      if (s.cel) { kayit(s); return { adimlar, durum: 'celiski', celiski: { metin: s.metin, h: s.vurgu }, st }; }
+      const u = uygula(M, st, s);
+      kayit(s, u.yeni);
+      c = !u.ok ? { metin: 'Bu adımdan sonra bir hücreye yazılacak değer kalmıyor.', h: [] } : celiskiBul(M, st);
+      if (c) return { adimlar, durum: 'celiski', celiski: c, st };
+    }
+    return { adimlar, durum: 'tikandi', st };
+  }
+
+  // Deneme: bir hücreye bir değer yazınca kısa sürede çelişki çıkıyorsa o değer silinir.
+  function deneme(M, st, opt) {
+    const adaylar = [];
+    for (let i = 0; i < M.N; i++) if (!st.yaz[i]) adaylar.push(i);
+    adaylar.sort((a, b) => bitSay(st.d[a]) - bitSay(st.d[b]));
+    let en = null, deneSay = 0;
+    const t0 = Date.now();
+    for (const i of adaylar) {
+      const L = degs(st.d[i]);
+      if (M.ikili) L.reverse();
+      for (const v of L) {
+        if (++deneSay > 400 || Date.now() - t0 > 2500) break;
+        const s2 = kopya(st), q = [];
+        yerlestir(M, s2, i, v, q);
+        let r;
+        if (!yay(M, s2, q, false)) r = { adimlar: [], durum: 'celiski', celiski: { metin: `Bu hemen bir hücreyi boş bırakıyor.`, h: [] } };
+        else r = mantik(M, s2, { maxAdim: 12, deneme: false });
+        if (r.durum === 'celiski' && (!en || r.adimlar.length < en.r.adimlar.length)) en = { i, v, r };
+        if (en && en.r.adimlar.length <= 1) break;
+      }
+      if (en && en.r.adimlar.length <= 1) break;
+    }
+    if (!en) return null;
+    const { i, v, r } = en;
+    const zincir = r.adimlar.map((a) => a.ozet).filter(Boolean);
+    const metin = (M.adlar ? `${yer(M, i)} ${dm(M, i, v)} olsun. ` : `${hAd(M, i)} hücresine ${M.degMetin(v)} yazmayı deneyelim. `) +
+      (zincir.length ? `O zaman sırayla ${zincir.join(' → ')} olur ve ` : '') +
+      `${r.celiski.metin.replace(/\.$/, '')}. Demek ki ${yer(M, i)} ${dm(M, i, v)} olamaz.`;
+    return { tur: 'Deneme', metin, ozet: `${hAd(M, i)}≠${da(M, i, v)}`, sil: [[i, 1 << v]], koy: [], vurgu: [i] };
+  }
+
+  // Adım adım çözüm ağacı: mantık tıkanırsa en az adaylı hücrede ihtimallere ayrılır.
+  function adimAdim(M, opt) {
+    opt = Object.assign({ maxAdim: 400, deneme: true, sure: 6000, derinlik: 4 }, opt || {});
+    const st = baslangic(M), q = [];
+    for (let i = 0; i < M.N; i++) if (M.verilen && M.verilen[i]) { st.yaz[i] = true; q.push(i); }
+    const ok = yay(M, st, q, false);
+    let butce = 24;
+    const dugum = (st, derin) => {
+      const r = mantik(M, st, opt);
+      const nd = { adimlar: r.adimlar, durum: r.durum, celiski: r.celiski, st: r.st };
+      if (r.durum === 'tikandi') {
+        if (derin >= opt.derinlik || butce <= 0) { nd.durum = 'sinir'; return nd; }
+        let h = -1;
+        for (let i = 0; i < M.N; i++) if (!r.st.yaz[i] && (h < 0 || bitSay(r.st.d[i]) < bitSay(r.st.d[h]))) h = i;
+        nd.dal = { h, dallar: degs(r.st.d[h]).map((v) => {
+          butce--;
+          const s2 = kopya(r.st), q2 = [];
+          yerlestir(M, s2, h, v, q2);
+          const ok2 = yay(M, s2, q2, false);
+          if (!ok2) return { v, alt: { adimlar: [], durum: 'celiski', celiski: { metin: 'Bu hemen bir hücreyi boş bırakıyor.', h: [] }, st: s2 } };
+          return { v, alt: dugum(s2, derin + 1) };
+        }) };
+      }
+      return nd;
+    };
+    if (!ok) return { adimlar: [], durum: 'celiski', celiski: { metin: 'Verilen değerler birbiriyle çelişiyor.', h: [] }, st };
+    return dugum(st, 0);
+  }
+
+  // ------------------------------------------------------------------ kesin sayım (bütün olasılıklar)
+  function sessizSabitle(M, st) {
+    for (let tur = 0; tur < 200; tur++) {
+      if (celiskiBul(M, st)) return false;
+      let degisti = false;
+      // tek yer
+      for (const k of M.kisit) {
+        if (k.k === 'farkli' && k.tam) for (const v of degs(k.tam)) {
+          const yer = k.h.filter((j) => st.d[j] & (1 << v));
+          if (yer.length === 0) return false;
+          if (yer.length === 1 && !st.yaz[yer[0]]) { const q = []; yerlestir(M, st, yer[0], v, q); if (!yay(M, st, q, true)) return false; degisti = true; }
+        } else if (k.k === 'sayi') {
+          const kon = k.h.filter((j) => st.yaz[j] && st.d[j] === 2).length, bos = k.h.filter((j) => !st.yaz[j] && st.d[j] & 2);
+          if (kon + bos.length < k.adet) return false;
+          if (bos.length && kon + bos.length === k.adet) { const q = []; bos.forEach((j) => yerlestir(M, st, j, 1, q)); if (!yay(M, st, q, true)) return false; degisti = true; }
+        }
+      }
+      for (const g of M.gruplar) {
+        if (g.h.every((h) => st.yaz[h])) continue;
+        const r = sirala(M, st, g, 20000);
+        if (!r) continue;
+        if (!r.adet) return false;
+        const q = [];
+        g.h.forEach((h, i) => {
+          const yeni = st.d[h] & r.destek[i];
+          if (yeni !== st.d[h]) { st.d[h] = yeni; degisti = true; if (!st.yaz[h] && tekDeg(yeni) >= 0) { st.yaz[h] = true; q.push(h); } }
+        });
+        if (!yay(M, st, q, true)) return false;
+      }
+      if (!degisti) return true;
+    }
+    return true;
+  }
+  function tumCozumler(M, opt) {
+    opt = Object.assign({ sinir: 20, sure: 15000 }, opt || {});
+    const t0 = Date.now(), cozumler = [];
+    let dugum = 0, zaman = false;
+    const st = baslangic(M), q = [];
+    for (let i = 0; i < M.N; i++) if (M.verilen && M.verilen[i]) { st.yaz[i] = true; q.push(i); }
+    for (let i = 0; i < M.N; i++) if (!st.yaz[i] && tekDeg(st.d[i]) >= 0) { st.yaz[i] = true; q.push(i); }
+    const git = (st) => {
+      if (cozumler.length >= opt.sinir || zaman) return;
+      if ((++dugum & 63) === 0 && Date.now() - t0 > opt.sure) { zaman = true; return; }
+      if (!sessizSabitle(M, st)) return;
+      if (bitti(M, st)) {
+        const v = st.d.map(tekDeg);
+        if (dogrula(M, v)) return;
+        cozumler.push(v);
+        return;
+      }
+      let h = -1;
+      for (let i = 0; i < M.N; i++) if (!st.yaz[i] && (h < 0 || bitSay(st.d[i]) < bitSay(st.d[h]))) h = i;
+      for (const v of degs(st.d[h])) {
+        const s2 = kopya(st), q2 = [];
+        yerlestir(M, s2, h, v, q2);
+        if (yay(M, s2, q2, true)) git(s2);
+      }
+    };
+    if (yay(M, st, q, true)) git(st);
+    return { cozumler, tamam: !zaman && cozumler.length < opt.sinir, zamanAsimi: zaman, dugum, ms: Date.now() - t0 };
+  }
+  // Bağımsız doğrulama: tam çözümü bütün kurallara tek tek sınar. Hata metni ya da null.
+  function dogrula(M, v) {
+    for (const k of M.kisit) {
+      const x = k.h.map((h) => v[h]);
+      if (k.k === 'farkli') { if (new Set(x).size !== x.length) return `${k.ad}: tekrar eden değer`; if (k.tam && x.some((a) => !(k.tam & (1 << a)))) return `${k.ad}: aralık dışı`; }
+      else if (k.k === 'sayi') { if (x.filter((a) => a === 1).length !== k.adet) return `${k.ad}: sayı tutmuyor`; }
+      else if (k.k === 'enCokBir') { if (x.filter((a) => a === 1).length > 1) return `${k.ad}: değiyor`; }
+      else if (k.k === 'kosul') { if (!k.test(x)) return `${k.ad}: ${k.metin}`; }
+    }
+    return M.son ? M.son(v) : null;
+  }
+
+  // ------------------------------------------------------------------ türler
+  const sayiAd = (v) => String(v);
+  const hNo = (P, r, c) => r * P.m + c;
+  const sayiOku = (s) => { const t = String(s == null ? '' : s).trim(); return /^\d+$/.test(t) ? +t : 0; };
+  function verilenler(M, P, alt, ust) {
+    M.verilen = new Array(M.N).fill(false);
+    for (let r = 0; r < P.n; r++) for (let c = 0; c < P.m; c++) {
+      const x = sayiOku(P.h && P.h[r] && P.h[r][c]);
+      if (x) { if (x < alt || x > ust) throw new Error(`${HARF[c]}${r + 1} hücresindeki ${x} izin verilen aralıkta değil (${alt}-${ust}).`); M.bas[hNo(P, r, c)] = 1 << x; M.verilen[hNo(P, r, c)] = true; }
+    }
+  }
+  function latinTemel(P, ust) {
+    const n = P.n, M = yeniModel(n, n, new Array(n * n).fill(aralik(1, ust)), false, sayiAd);
+    verilenler(M, P, 1, ust);
+    for (let r = 0; r < n; r++) M.kisit.push({ k: 'farkli', tam: aralik(1, ust), h: [...Array(n)].map((_, c) => hNo(P, r, c)), ad: `${r + 1}. satır` });
+    for (let c = 0; c < n; c++) M.kisit.push({ k: 'farkli', tam: aralik(1, ust), h: [...Array(n)].map((_, r) => hNo(P, r, c)), ad: `${HARF[c]} sütunu` });
+    return M;
+  }
+  function bolgeler(P) {
+    const B = new Map();
+    for (let r = 0; r < P.n; r++) for (let c = 0; c < P.m; c++) { const id = P.bolge[r][c]; if (id == null || id < 0) continue; if (!B.has(id)) B.set(id, []); B.get(id).push(hNo(P, r, c)); }
+    return B;
+  }
+  const bolgeAd = (P, h, sozcuk) => `${HARF[h[0] % P.m]}${Math.floor(h[0] / P.m) + 1} ${sozcuk || 'bölgesi'}`;
+  // kutu: "2x3" = 2 satır × 3 sütun (varsayılan); "3x2" dikey kutular
+  function kutuBolge(n, kutu) {
+    let K = { 4: [2, 2], 6: [2, 3], 8: [2, 4], 9: [3, 3] }[n];
+    const k = String(kutu || '').match(/^(\d+)\s*[x×]\s*(\d+)$/);
+    if (k && +k[1] * +k[2] === n) K = [+k[1], +k[2]];
+    if (!K) return null;
+    return [...Array(n)].map((_, r) => [...Array(n)].map((_, c) => Math.floor(r / K[0]) * (n / K[1]) + Math.floor(c / K[1])));
+  }
+  const gorunen = (L) => { let e = 0, s = 0; for (const v of L) if (v > e) { e = v; s++; } return s; };
+  const bloklar = (L) => { const R = []; let k = 0; for (const v of L) { if (v) k++; else if (k) { R.push(k); k = 0; } } if (k) R.push(k); return R; };
+  function islemDeger(a, o1, b, o2, c) {
+    const T = [a], O = [], terim = [a, b, c], op = [o1, o2];
+    for (let i = 0; i < 2; i++) {
+      if (op[i] === '×' || op[i] === '÷') { const x = T.pop(); T.push(op[i] === '×' ? x * terim[i + 1] : x / terim[i + 1]); }
+      else { O.push(op[i]); T.push(terim[i + 1]); }
+    }
+    let s = T[0]; O.forEach((o, i) => { s = o === '+' ? s + T[i + 1] : s - T[i + 1]; });
+    return s;
+  }
+  const opNorm = (o) => ({ '*': '×', x: '×', X: '×', '/': '÷', ':': '÷', '−': '-' }[o] || o);
+  function kafesTest(e, n) {
+    const m = String(e).replace(/\s/g, '').match(/^(\d+)([+\-x×*÷/:]?)$/);
+    if (!m) return null;
+    const hedef = +m[1], op = opNorm(m[2] || '');
+    return {
+      op, hedef,
+      test: (v) => {
+        if (!op) return v.length === 1 ? v[0] === hedef : v.reduce((a, b) => a + b, 0) === hedef;
+        if (op === '+') return v.reduce((a, b) => a + b, 0) === hedef;
+        if (op === '×') return v.reduce((a, b) => a * b, 1) === hedef;
+        const s = v.slice().sort((a, b) => b - a);
+        if (op === '-') return s[0] - s.slice(1).reduce((a, b) => a + b, 0) === hedef;
+        if (op === '÷') return s[0] === hedef * s.slice(1).reduce((a, b) => a * b, 1);
+        return false;
+      },
+    };
+  }
+
+  const TURLER = {
+    sudoku: {
+      ad: 'Sudoku',
+      kural: ['Her satırda, her sütunda ve her kalın çizgili kutuda 1\'den n\'ye kadar rakamlar birer kez bulunur.'],
+      model(P) {
+        const n = P.n, M = latinTemel(P, n), B = P.bolge && P.bolge.length ? P.bolge : kutuBolge(n, P.kutu);
+        if (!B) throw new Error(`${n}×${n} için kutu düzeni bilinmiyor; bölgeleri kendiniz boyayın ya da Bölgesel Sudoku seçin.`);
+        const Q = Object.assign({}, P, { bolge: B });
+        for (const [, h] of bolgeler(Q)) M.kisit.push({ k: 'farkli', tam: aralik(1, n), h, ad: bolgeAd(Q, h, 'kutusu') });
+        return bitir(M);
+      },
+    },
+    bolgesel: {
+      ad: 'Bölgesel Sudoku',
+      kural: ['Her satırda, her sütunda ve her kalın çizgili bölgede 1\'den n\'ye kadar rakamlar birer kez bulunur.', 'Bölgeler düzensiz biçimlidir; her bölgede tam n hücre olmalıdır.'],
+      model(P) {
+        const n = P.n, M = latinTemel(P, n), B = bolgeler(P);
+        for (const [, h] of B) { if (h.length !== n) throw new Error(`${bolgeAd(P, h)} ${h.length} hücre; her bölge ${n} hücre olmalı.`); M.kisit.push({ k: 'farkli', tam: aralik(1, n), h, ad: bolgeAd(P, h) }); }
+        if ([...B.values()].reduce((a, h) => a + h.length, 0) !== n * n) throw new Error('Bölgesi boyanmamış hücre var.');
+        return bitir(M);
+      },
+    },
+    futoshiki: {
+      ad: 'Futoshiki',
+      kural: ['Her satırda ve sütunda 1\'den n\'ye kadar rakamlar birer kez bulunur.', 'Komşu iki hücre arasındaki işaret (<, >) hangisinin büyük olduğunu gösterir; sivri uç küçük sayıyı gösterir.'],
+      model(P) {
+        const n = P.n, M = latinTemel(P, n);
+        for (const e of P.esit || []) {
+          const a = hNo(P, e.r, e.c), b = e.yon === 's' ? hNo(P, e.r, e.c + 1) : hNo(P, e.r + 1, e.c);
+          const buyuk = e.b === '>' || e.b === 'v'; // a > b
+          const [kucuk, iri] = buyuk ? [b, a] : [a, b];
+          M.kisit.push({
+            k: 'kosul', h: [kucuk, iri], ad: `${hAd(M, kucuk)} < ${hAd(M, iri)}`, metin: `${hAd(M, kucuk)} hücresi ${hAd(M, iri)} hücresinden küçük olmalı`,
+            test: (v) => v[0] < v[1],
+            anlat: (st, sil) => {
+              const P2 = [];
+              const enB = Math.max(...degs(st.d[iri])), enK = Math.min(...degs(st.d[kucuk]));
+              for (const [h, m] of sil) {
+                if (h === kucuk) P2.push(`${hAd(M, iri)} en fazla ${enB} olabildiği için ${hAd(M, kucuk)} hücresine ${degs(m).join(', ')} yazılamaz`);
+                else P2.push(`${hAd(M, kucuk)} en az ${enK} olabildiği için ${hAd(M, iri)} hücresine ${degs(m).join(', ')} yazılamaz`);
+              }
+              return `İşaret: ${hAd(M, kucuk)} < ${hAd(M, iri)}. ${P2.join('; ')}.`;
+            },
+          });
+        }
+        return bitir(M);
+      },
+    },
+    kendoku: {
+      ad: 'Kendoku',
+      kural: ['Her satırda ve sütunda 1\'den n\'ye kadar rakamlar birer kez bulunur.', 'Kalın çizgili kafesteki rakamlar köşede yazan işlemle (+, −, ×, ÷) sonucu verir. İşaretsiz sayı: tek hücreli kafeste o rakam, çok hücrelide toplam.', 'Çıkarma ve bölmede büyükten küçüğe işlem yapılır.'],
+      model(P) {
+        const n = P.n, M = latinTemel(P, n), B = bolgeler(P);
+        for (const [id, h] of B) {
+          const e = (P.etiket || {})[id];
+          if (e == null || e === '') throw new Error(`${bolgeAd(P, h, 'kafesi')} için işlem yazılmamış.`);
+          const kt = kafesTest(e, n);
+          if (!kt) throw new Error(`${bolgeAd(P, h, 'kafesi')}: "${e}" anlaşılmadı (örnek: 6+, 2-, 12×, 2÷, 3).`);
+          M.kisit.push({ k: 'kosul', h, ad: bolgeAd(P, h, 'kafesi'), metin: `rakamlar ${kt.op ? 'işlemle ' : ''}${e} vermeli`, test: kt.test });
+        }
+        return bitir(M);
+      },
+    },
+    apartmanlar: {
+      ad: 'Apartmanlar',
+      kural: ['Her satırda ve sütunda 1\'den n\'ye kadar yükseklikte apartmanlar birer kez bulunur.', 'Kenardaki sayı, o yönden bakınca görülen apartman sayısıdır; yüksek apartman arkasındaki alçakları gizler.'],
+      model(P) {
+        const n = P.n, M = latinTemel(P, n);
+        const ekle = (ipucu, h, yon, ad) => {
+          const k = sayiOku(ipucu);
+          if (!k) return;
+          M.kisit.push({ k: 'kosul', h, ad, metin: `${yon} bakınca ${k} apartman görünmeli`, test: (v) => gorunen(v) === k });
+        };
+        for (let r = 0; r < n; r++) {
+          const h = [...Array(n)].map((_, c) => hNo(P, r, c));
+          ekle((P.sol || [])[r], h, 'soldan', `${r + 1}. satır`);
+          ekle((P.sag || [])[r], h.slice().reverse(), 'sağdan', `${r + 1}. satır`);
+        }
+        for (let c = 0; c < n; c++) {
+          const h = [...Array(n)].map((_, r) => hNo(P, r, c));
+          ekle((P.ust || [])[c], h, 'yukarıdan', `${HARF[c]} sütunu`);
+          ekle((P.alt || [])[c], h.slice().reverse(), 'aşağıdan', `${HARF[c]} sütunu`);
+        }
+        return bitir(M);
+      },
+    },
+    yildiz: {
+      ad: 'Yıldız Savaşları', ikili: true,
+      kural: ['Her satırda, her sütunda ve her kalın çizgili bölgede tam 1 yıldız vardır (ayarlardan değiştirilebilir).', 'Yıldızlar yan yana, alt alta ya da çapraz olarak birbirine değemez.'],
+      model(P) {
+        const n = P.n, k = +P.yildiz || 1;
+        const M = yeniModel(n, n, new Array(n * n).fill(3), true, (v) => (v ? '★' : '·'), (v) => (v ? 'yıldız' : 'boş'));
+        M.verilen = new Array(M.N).fill(false);
+        for (let r = 0; r < n; r++) M.kisit.push({ k: 'sayi', adet: k, h: [...Array(n)].map((_, c) => hNo(P, r, c)), ad: `${r + 1}. satır`, metin: `${k} yıldız olmalı` });
+        for (let c = 0; c < n; c++) M.kisit.push({ k: 'sayi', adet: k, h: [...Array(n)].map((_, r) => hNo(P, r, c)), ad: `${HARF[c]} sütunu`, metin: `${k} yıldız olmalı` });
+        const B = bolgeler(P);
+        if ([...B.values()].reduce((a, h) => a + h.length, 0) !== n * n) throw new Error('Bölgesi boyanmamış hücre var.');
+        if (B.size !== n) throw new Error(`${n} bölge olmalı; şu an ${B.size} bölge var.`);
+        for (const [, h] of B) M.kisit.push({ k: 'sayi', adet: k, h, ad: bolgeAd(P, h), metin: `${k} yıldız olmalı` });
+        for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) for (const [dr, dc] of [[0, 1], [1, -1], [1, 0], [1, 1]]) {
+          const y = r + dr, x = c + dc;
+          if (y < n && x >= 0 && x < n) M.kisit.push({ k: 'enCokBir', h: [hNo(P, r, c), hNo(P, y, x)], ad: 'komşu' });
+        }
+        for (const [r, c] of P.yildizlar || []) { M.bas[hNo(P, r, c)] = 2; M.verilen[hNo(P, r, c)] = true; }
+        return bitir(M);
+      },
+    },
+    karalama: {
+      ad: 'Kare Karalama', ikili: true,
+      kural: ['Satır ve sütun başındaki sayılar, o sıradaki dolu kare bloklarının uzunluklarını sırasıyla verir.', 'Bloklar arasında en az bir boş kare vardır. 0 yazan sıra tamamen boştur.'],
+      model(P) {
+        const n = P.n, m = P.m;
+        const M = yeniModel(n, m, new Array(n * m).fill(3), true, (v) => (v ? 'D' : 'B'), (v) => (v ? 'dolu' : 'boş'));
+        M.verilen = new Array(M.N).fill(false);
+        const ekle = (ip, h, ad) => {
+          const t = String(ip == null ? '' : ip).trim();
+          if (!t || t === '?') return;
+          const L = t.split(/[\s,.-]+/).filter(Boolean).map(Number);
+          if (L.some((x) => isNaN(x))) throw new Error(`${ad} ipucu anlaşılmadı: "${t}"`);
+          const hedef = L.filter((x) => x > 0).join(' ');
+          M.kisit.push({ k: 'kosul', h, ad, metin: hedef ? `dolu bloklar sırayla ${hedef}` : 'hepsi boş', test: (v) => bloklar(v).join(' ') === hedef });
+        };
+        for (let r = 0; r < n; r++) ekle((P.sol || [])[r], [...Array(m)].map((_, c) => hNo(P, r, c)), `${r + 1}. satır`);
+        for (let c = 0; c < m; c++) ekle((P.ust || [])[c], [...Array(n)].map((_, r) => hNo(P, r, c)), `${HARF[c]} sütunu`);
+        return bitir(M);
+      },
+    },
+    islem: {
+      ad: 'İşlem Karesi',
+      kural: ['1\'den 9\'a kadar rakamlar 3×3 tabloya birer kez yazılır.', 'Her satır ve sütundaki işlem, işlem önceliğine uyarak (önce × ve ÷) sondaki sonucu verir.'],
+      model(P) {
+        const Q = Object.assign({}, P, { n: 3, m: 3 }), I = P.islem;
+        const M = yeniModel(3, 3, new Array(9).fill(aralik(1, 9)), false, sayiAd);
+        verilenler(M, Q, 1, 9);
+        M.kisit.push({ k: 'farkli', tam: aralik(1, 9), h: [0, 1, 2, 3, 4, 5, 6, 7, 8], ad: 'tablo' });
+        for (let r = 0; r < 3; r++) {
+          const o = I.so[r].map(opNorm), s = +I.sat[r];
+          if (I.sat[r] === '' || I.sat[r] == null || isNaN(s)) continue;
+          M.kisit.push({ k: 'kosul', h: [r * 3, r * 3 + 1, r * 3 + 2], ad: `${r + 1}. satır`, metin: `□ ${o[0]} □ ${o[1]} □ = ${s}`, test: (v) => Math.abs(islemDeger(v[0], o[0], v[1], o[1], v[2]) - s) < 1e-9 });
+        }
+        for (let c = 0; c < 3; c++) {
+          const o = I.uo[c].map(opNorm), s = +I.sut[c];
+          if (I.sut[c] === '' || I.sut[c] == null || isNaN(s)) continue;
+          M.kisit.push({ k: 'kosul', h: [c, c + 3, c + 6], ad: `${HARF[c]} sütunu`, metin: `□ ${o[0]} □ ${o[1]} □ = ${s}`, test: (v) => Math.abs(islemDeger(v[0], o[0], v[1], o[1], v[2]) - s) < 1e-9 });
+        }
+        return bitir(M);
+      },
+    },
+    amiral: {
+      ad: 'Amiral Battı', ikili: true,
+      kural: ['Filodaki bütün gemiler tabloya yatay ya da dikey yerleştirilir.', 'Gemiler birbirine yandan da çaprazdan da değmez.', 'Kenardaki sayılar o satır ve sütundaki gemi parçası sayısıdır.', 'Verilen parçanın biçimi bilgidir: daire tek kareli gemi, kare geminin orta parçası, yuvarlak uç geminin ucudur (gemi düz tarafa doğru devam eder).'],
+      model(P) {
+        const n = P.n, m = P.m || P.n;
+        const M = yeniModel(n, m, new Array(n * m).fill(3), true, (v) => (v ? 'G' : '~'), (v) => (v ? 'gemi parçası' : 'su'));
+        M.verilen = new Array(M.N).fill(false);
+        const filo = String(P.filo || '').split(/[\s,;]+/).filter(Boolean).map(Number).sort((a, b) => b - a);
+        if (!filo.length || filo.some((x) => !(x > 0))) throw new Error('Filo yazılmamış (örnek: 3, 2, 2, 1, 1).');
+        for (let r = 0; r < n; r++) { const k = (P.sag || [])[r]; if (k !== '' && k != null) M.kisit.push({ k: 'sayi', adet: +k, h: [...Array(m)].map((_, c) => r * m + c), ad: `${r + 1}. satır`, metin: `${k} gemi parçası` }); }
+        for (let c = 0; c < m; c++) { const k = (P.ust || [])[c]; if (k !== '' && k != null) M.kisit.push({ k: 'sayi', adet: +k, h: [...Array(n)].map((_, r) => r * m + c), ad: `${HARF[c]} sütunu`, metin: `${k} gemi parçası` }); }
+        for (let r = 0; r + 1 < n; r++) for (let c = 0; c < m; c++) {
+          if (c + 1 < m) M.kisit.push({ k: 'enCokBir', h: [r * m + c, (r + 1) * m + c + 1], ad: 'çapraz' });
+          if (c > 0) M.kisit.push({ k: 'enCokBir', h: [r * m + c, (r + 1) * m + c - 1], ad: 'çapraz' });
+        }
+        // verilen parçalar: [r, c, biçim] — biçim: (yok)=bilinmiyor, tek, orta, yukari/asagi/sol/sag (geminin devam ettiği yön)
+        const YON = { yukari: [-1, 0], asagi: [1, 0], sol: [0, -1], sag: [0, 1] };
+        const ic = (r, c) => r >= 0 && r < n && c >= 0 && c < m;
+        const ata = (r, c, deger, neden) => {
+          if (!ic(r, c)) { if (deger === 2) throw new Error(`${neden}: geminin devamı tablonun dışına çıkıyor.`); return; }
+          const j = r * m + c;
+          if (M.verilen[j] && M.bas[j] !== 1 << deger) throw new Error(`${neden}: ${HARF[c]}${r + 1} hücresi hem gemi hem su olamaz.`);
+          M.bas[j] = 1 << deger; M.verilen[j] = true;
+        };
+        for (const [r, c] of P.su || []) ata(r, c, 0, 'Su');
+        for (const [r, c, s] of P.gemiSabit || []) {
+          const ad = `${HARF[c]}${r + 1} parçası`;
+          ata(r, c, 1, ad);
+          if (s === 'tek') for (const [dr, dc] of Object.values(YON)) ata(r + dr, c + dc, 0, ad);
+          else if (YON[s]) for (const [k, [dr, dc]] of Object.entries(YON)) ata(r + dr, c + dc, k === s ? 1 : 0, ad);
+          else if (s === 'orta') {
+            const L = Object.values(YON).map(([dr, dc]) => (ic(r + dr, c + dc) ? (r + dr) * m + c + dc : -1));
+            const h = L.filter((x) => x >= 0);
+            M.kisit.push({ k: 'kosul', h, ad: `${HARF[c]}${r + 1} orta parçası`, metin: 'iki yanında (ya yatay ya dikey) gemi devam etmeli',
+              test: (v) => { const al = (i) => (L[i] < 0 ? 0 : v[h.indexOf(L[i])]); return (al(0) && al(1) && !al(2) && !al(3)) || (al(2) && al(3) && !al(0) && !al(1)); } });
+          }
+        }
+        const enUzun = filo[0];
+        const parcalar = (al) => { // al(i) → 1 gemi, 0 su, -1 bilinmiyor; tamamlanmış gemileri ve uzunlukları verir
+          const gor = new Set(), R = [];
+          for (let i = 0; i < M.N; i++) {
+            if (al(i) !== 1 || gor.has(i)) continue;
+            const C = [i]; gor.add(i); let acik = false;
+            for (let k = 0; k < C.length; k++) {
+              const y = Math.floor(C[k] / m), x = C[k] % m;
+              for (const [dy, dx] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+                const Y = y + dy, X = x + dx;
+                if (Y < 0 || Y >= n || X < 0 || X >= m) continue;
+                const j = Y * m + X, a = al(j);
+                if (a === -1) acik = true;
+                else if (a === 1 && !gor.has(j)) { gor.add(j); C.push(j); }
+              }
+            }
+            R.push({ h: C, acik });
+          }
+          return R;
+        };
+        M.kismi = (st) => {
+          const al = (i) => (st.yaz[i] ? tekDeg(st.d[i]) : -1);
+          const P2 = parcalar(al), say = {};
+          for (const p of P2) {
+            if (p.h.length > enUzun) return { metin: `${veVirgul(p.h.map((j) => hAd(M, j)))} ${p.h.length} uzunluğunda bir gemi oluyor; filoda bu kadar uzun gemi yok.`, h: p.h };
+            if (!p.acik) say[p.h.length] = (say[p.h.length] || 0) + 1;
+          }
+          for (const L in say) { const izin = filo.filter((x) => x === +L).length; if (say[L] > izin) return { metin: `${L} uzunluğunda ${say[L]} gemi oluyor; filoda ${izin} tane var.`, h: [] }; }
+          return null;
+        };
+        M.son = (v) => {
+          const P2 = parcalar((i) => v[i]);
+          const boy = P2.map((p) => p.h.length).sort((a, b) => b - a);
+          if (boy.join() !== filo.join()) return `Gemiler filoyla uyuşmuyor: tabloda ${boy.join(', ') || 'hiç'}, filoda ${filo.join(', ')}.`;
+          return null;
+        };
+        return bitir(M);
+      },
+    },
+  };
+
+  // ================================================================== 2. aşama türleri
+  const hc = (r, c) => HARF[c] + (r + 1);
+  const hucreYazi = (P, r, c) => String(((P.h || [])[r] || [])[c] ?? '').trim();
+  const trKucuk = (t) => String(t).replace(/I/g, 'ı').replace(/İ/g, 'i').toLocaleLowerCase('tr').replace(/\s+/g, ' ').trim();
+
+  // Kenar ağı: düğümler (nokta ya da hücre) arasındaki çizgiler ikili değişkendir. Çizili kenarların parçalarını izler.
+  function kenarAg(dugumSay, kenarlar) {
+    const kom = Array.from({ length: dugumSay }, () => []);
+    kenarlar.forEach(([a, b], e) => { kom[a].push(e); kom[b].push(e); });
+    const parcalar = (al) => { // al(e): 1 çizili, 0 değil, -1 bilinmiyor
+      const gor = new Set(), R = [];
+      for (let e0 = 0; e0 < kenarlar.length; e0++) {
+        if (al(e0) !== 1 || gor.has(e0)) continue;
+        const K = [e0], D = new Set();
+        gor.add(e0);
+        for (let k = 0; k < K.length; k++) for (const d of kenarlar[K[k]]) { D.add(d); for (const f of kom[d]) if (al(f) === 1 && !gor.has(f)) { gor.add(f); K.push(f); } }
+        const dugum = [...D];
+        R.push({ kenar: K, dugum, kapali: dugum.every((d) => kom[d].filter((f) => al(f) === 1).length === 2) });
+      }
+      return R;
+    };
+    return { kom, parcalar, kenarlar };
+  }
+  // tek kapalı yol şartı (Çit, Patika)
+  function tekDongu(M, Ag, ad) {
+    M.kismi = (st) => {
+      const R = Ag.parcalar((e) => (st.yaz[e] ? tekDeg(st.d[e]) : -1));
+      const p = R.length > 1 && R.find((q) => q.kapali);
+      if (p) return { metin: `${ad} ${p.kenar.length} çizgiyle kendi içinde kapanıyor ama dışarıda başka çizgiler de var; tek bir kapalı yol olmalı.`, h: p.kenar };
+      return null;
+    };
+    M.son = (v) => {
+      const R = Ag.parcalar((e) => v[e]);
+      if (!R.length) return `${ad} hiç çizilmemiş.`;
+      if (R.length > 1) return `${R.length} ayrı kapalı yol oluşuyor; tek bir kapalı yol olmalı.`;
+      if (!R[0].kapali) return `${ad} kapanmıyor.`;
+      return null;
+    };
+  }
+  const ikiliKesin = (M, evet, hayir) => { M.kesinMetin = (i, v) => `${M.adlar[i]} ${v ? evet : hayir}`; };
+
+  // ---- pentomino parçaları
+  const PENTO = {
+    F: [[0, 1], [0, 2], [1, 0], [1, 1], [2, 1]], I: [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0]], L: [[0, 0], [1, 0], [2, 0], [3, 0], [3, 1]],
+    N: [[0, 1], [1, 1], [2, 0], [2, 1], [3, 0]], P: [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0]], T: [[0, 0], [0, 1], [0, 2], [1, 1], [2, 1]],
+    U: [[0, 0], [0, 2], [1, 0], [1, 1], [1, 2]], V: [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2]], W: [[0, 0], [1, 0], [1, 1], [2, 1], [2, 2]],
+    X: [[0, 1], [1, 0], [1, 1], [1, 2], [2, 1]], Y: [[0, 1], [1, 0], [1, 1], [2, 1], [3, 1]], Z: [[0, 0], [0, 1], [1, 1], [2, 1], [2, 2]],
+  };
+  // bütün döndürme (ve ayna) hâlleri, tekrarsız
+  function pentoYon(H, ayna) {
+    const norm = (L) => { const r0 = Math.min(...L.map((x) => x[0])), c0 = Math.min(...L.map((x) => x[1])); return L.map(([r, c]) => [r - r0, c - c0]).sort((a, b) => a[0] - b[0] || a[1] - b[1]); };
+    const R = new Map();
+    let L = H;
+    for (let a = 0; a < (ayna ? 2 : 1); a++) {
+      for (let k = 0; k < 4; k++) { const z = norm(L); R.set(JSON.stringify(z), z); L = L.map(([r, c]) => [c, -r]); }
+      L = H.map(([r, c]) => [r, -c]);
+    }
+    return [...R.values()];
+  }
+  function parcaSekli(p) {
+    if (p.sekil && String(p.sekil).trim()) {
+      const H = [];
+      String(p.sekil).split(/[\/\n|]+/).forEach((sat, r) => [...sat.trim()].forEach((ch, c) => { if (ch === '#' || ch === 'X' || ch === 'x' || ch === '1') H.push([r, c]); }));
+      if (!H.length) throw new Error(`${p.ad || 'parça'}: şekil anlaşılmadı (ör. ##./.##/..#).`);
+      return H;
+    }
+    const H = PENTO[String(p.harf || '').toUpperCase()];
+    if (!H) throw new Error(`${p.ad || 'parça'}: parça harfi seçilmemiş.`);
+    return H;
+  }
+
+  // ---- desen ipuçlu türler (Numbers, Colours, Metaforms)
+  const RENK9 = ['sarı', 'kırmızı', 'gri', 'mavi', 'yeşil', 'lacivert', 'turuncu', 'siyah', 'pembe'];
+  const MF = { renk: ['kırmızı', 'sarı', 'mavi'], sekil: ['kare', 'daire', 'üçgen'] };
+  MF.ad = (v) => `${MF.renk[Math.floor(v / 3)]} ${MF.sekil[v % 3]}`;
+  // desen: n×n kod tablosu. Kodlar: '' yok, '.' boş kare, '*' işaret (✓ / ★ / taralı), 'x' gelemez; Metaforms: 'p:<parça>', 'r:<renk>', 's:<şekil>'
+  function desenYerler(desen, n) {
+    const H = [];
+    (desen || []).forEach((sat, r) => (sat || []).forEach((k, c) => { if (k) H.push({ r, c, kod: k }); }));
+    if (!H.length) return { H, yer: [] };
+    const r0 = Math.min(...H.map((h) => h.r)), r1 = Math.max(...H.map((h) => h.r)), c0 = Math.min(...H.map((h) => h.c)), c1 = Math.max(...H.map((h) => h.c));
+    const yer = [];
+    for (let dr = -r0; dr + r1 < n; dr++) for (let dc = -c0; dc + c1 < n; dc++) yer.push(H.map((h) => ({ i: (h.r + dr) * n + h.c + dc, kod: h.kod })));
+    return { H, yer };
+  }
+  function mfKod(t) { // "kırmızı üçgen" → {tur:'p', v}, "sarı" → {tur:'r'}, "kare" → {tur:'s'}
+    const x = trKucuk(t).replace('ucgen', 'üçgen');
+    const ri = MF.renk.findIndex((r) => x.includes(r)), si = MF.sekil.findIndex((r) => x.includes(r));
+    if (ri >= 0 && si >= 0) return { tur: 'p', v: ri * 3 + si, ad: MF.ad(ri * 3 + si) };
+    if (ri >= 0) return { tur: 'r', v: ri, ad: `${MF.renk[ri]} (şekli belirsiz)` };
+    if (si >= 0) return { tur: 's', v: si, ad: `${MF.sekil[si]} (rengi belirsiz)` };
+    return null;
+  }
+  const mfUyar = (k, v) => (k.tur === 'p' ? v === k.v : k.tur === 'r' ? Math.floor(v / 3) === k.v : v % 3 === k.v);
+  const kodCoz = (kod) => { const m = String(kod).match(/^([prs]):(\d+)$/); return m ? { tur: m[1], v: +m[2] } : null; };
+
+  function desenModel(P, tip) {
+    const n = +P.n || 3, N = n * n;
+    let degAd, degerBul;
+    if (tip === 'numbers') { degAd = (v) => String(v); degerBul = (t) => { const x = +t; if (!(x >= 1 && x <= N)) throw new Error(`"${t}" 1-${N} arasında bir sayı değil.`); return x; }; }
+    else if (tip === 'colours') {
+      const R = (P.renkler && P.renkler.length ? P.renkler : RENK9).map(trKucuk);
+      if (R.length !== N) throw new Error(`${n}×${n} tablo için ${N} renk gerekir; ${R.length} renk yazılmış.`);
+      degAd = (v) => R[v];
+      degerBul = (t) => { const x = R.indexOf(trKucuk(t)); if (x < 0) throw new Error(`"${t}" kullanılan renkler listesinde yok (${R.join(', ')}).`); return x; };
+    } else { if (n !== 3) throw new Error('Metaforms 3×3 oynanır.'); degAd = MF.ad; degerBul = null; }
+    const ust = tip === 'numbers' ? N : N - 1, alt = tip === 'numbers' ? 1 : 0;
+    const M = yeniModel(n, n, new Array(N).fill(aralik(alt, ust)), false, degAd);
+    M.kisit.push({ k: 'farkli', tam: aralik(alt, ust), h: [...Array(N).keys()], ad: 'tablo' });
+    const bol = (t) => { const x = String(t || '').trim(); return !x ? [] : (x.includes(',') ? x.split(',') : x.split(/\s+/)).map((y) => y.trim()).filter(Boolean); };
+    (P.ipucu || []).forEach((ip, k) => {
+      const ad = `${k + 1}. ipucu`;
+      const D = desenYerler(ip.desen, n);
+      if (!D.H.length) return;
+      if (!D.yer.length) throw new Error(`${ad}: desen ${n}×${n} tabloya sığmıyor.`);
+      const isaret = D.H.filter((h) => h.kod === '*').length, carpi = D.H.filter((h) => h.kod === 'x').length;
+      let test, metin;
+      if (tip === 'metaforms') {
+        const S = mfKod(ip.ogeler);
+        if (!S) throw new Error(`${ad}: parça yazılmamış ya da anlaşılmadı (ör. kırmızı üçgen, sarı, kare).`);
+        const bosta = P.mfBos === 'icinde';
+        metin = `${S.ad}${isaret ? ' taralı yerde' : ''}${carpi ? ', çarpılı yerlerde değil' : ''}${D.H.some((h) => kodCoz(h.kod)) ? ', içi dolu karelerde gösterilen parçalar' : ''}`;
+        const hicH = !isaret && !P.mfBos;
+        test = (al) => D.yer[hicH ? 'every' : 'some']((Y) => {
+          let ic = false;
+          for (const { i, kod } of Y) {
+            const v = al(i);
+            if (kod === '*') { if (!mfUyar(S, v)) return false; ic = true; }
+            else if (kod === 'x') { if (mfUyar(S, v)) return false; }
+            else if (kod === '.') { if (mfUyar(S, v)) ic = true; }
+            else { const K = kodCoz(kod); if (K && !mfUyar(K, v)) return false; }
+          }
+          return ic || !bosta || hicH;
+        });
+      } else {
+        const L = bol(ip.ogeler).map(degerBul);
+        const T = String(ip.toplam ?? '').trim();
+        if (!L.length && !T) throw new Error(`${ad}: ${tip === 'numbers' ? 'sayılar' : 'renkler'} ya da toplam yazılmamış.`);
+        if (L.length && !isaret && !carpi) throw new Error(`${ad}: desende işaretli (✓/★) ya da çarpılı kare yok.`);
+        const LS = new Set(L), topYildiz = /^[★*]$/.test(T), topSayi = /^\d+$/.test(T) ? +T : null;
+        if (T && !topYildiz && topSayi == null) throw new Error(`${ad}: toplam "${T}" anlaşılmadı (sayı ya da ★ yazın).`);
+        const P2 = [];
+        if (L.length) P2.push(`${L.map(degAd).join(', ')} ${isaret ? 'işaretli yerlerde' : ''}${carpi ? (isaret ? ', ' : '') + 'çarpılı yerlerde değil' : ''}`);
+        if (topSayi != null) P2.push(`işaretlilerin toplamı ${topSayi}`);
+        if (topYildiz) P2.push('işaretlilerden biri öbürlerinin toplamı');
+        metin = P2.join('; ');
+        test = (al) => D.yer.some((Y) => {
+          const iv = [];
+          for (const { i, kod } of Y) {
+            const v = al(i);
+            if (kod === '*') { if (L.length && !LS.has(v)) return false; iv.push(v); }
+            else if (kod === 'x') { if (LS.has(v)) return false; }
+          }
+          if (L.length && iv.length >= L.length && new Set(iv).size < L.length) return false;
+          const s = iv.reduce((a, b) => a + b, 0);
+          if (topSayi != null && s !== topSayi) return false;
+          if (topYildiz && !iv.some((x) => 2 * x === s)) return false;
+          return true;
+        });
+      }
+      // kurala yalnız boş olmayan kodlu hücreler girer
+      const hs = [...new Set(D.yer.flatMap((Y) => Y.filter((y) => y.kod !== '.' || tip === 'metaforms').map((y) => y.i)))].sort((a, b) => a - b);
+      const pos = new Map(hs.map((h, j) => [h, j]));
+      M.kisit.push({ k: 'kosul', h: hs, ad, metin: metin + (D.yer.length > 1 ? ` (desen tabloda ${D.yer.length} farklı yere konabilir)` : ''), test: (v) => test((i) => (pos.has(i) ? v[pos.get(i)] : -1)) });
+    });
+    if (tip !== 'numbers') {
+      M.cevap = (v) => {
+        const S = (P.soru || []).map(([r, c]) => v[r * n + c]), ad = S.map(degAd);
+        // şıklarda sıra önemsiz: kitapçık şıkları soru işaretlerinin sırasıyla yazılmıyor
+        const anah = (x) => { const k = tip === 'metaforms' && mfKod(x); return k && k.tur === 'p' ? MF.ad(k.v) : x; };
+        const hedef = ad.map(trKucuk).sort().join('|');
+        return { metin: ad.join(', ') + ' (şıklarda sıra önemsiz)', anahtar: hedef, esle: (t) => { const L = (t.includes(',') || t.includes(';') ? t.split(/[,;]/) : tip === 'colours' ? t.split(/\s+/) : [t]).map(trKucuk).filter(Boolean); return L.length === ad.length && L.map(anah).sort().join('|') === hedef; } };
+      };
+      if (!(P.soru || []).length) M.cevap = null;
+    }
+    return bitir(M);
+  }
+
+  // Kakuro kombinasyon tablosu: uzunluk L, toplam T → farklı rakam kümeleri
+  function kakuroKombi(L, T) { const R = []; const git = (bas, K, t) => { if (K.length === L) { if (t === T) R.push(K.slice()); return; } for (let d = bas; d <= 9; d++) { if (t + d > T) break; K.push(d); git(d + 1, K, t + d); K.pop(); } }; git(1, [], 0); return R; }
+  // küme, hücre adaylarına (bit maskeleri) birebir yerleşebilir mi?
+  function kumeSigar(K, D) { const kul = new Array(D.length).fill(false); const git = (i) => { if (i === K.length) return true; for (let j = 0; j < D.length; j++) if (!kul[j] && D[j] & (1 << K[i])) { kul[j] = true; if (git(i + 1)) return true; kul[j] = false; } return false; }; return git(0); }
+
+  Object.assign(TURLER, {
+    kakuro: {
+      ad: 'Kakuro',
+      kural: ['Beyaz karelere 1-9 rakamları yazılır.', 'Köşegenli karede sağ üstteki sayı sağa doğru (yatay), sol alttaki sayı aşağıya doğru (dikey) beyaz karelerin toplamıdır.', 'Bir toplamı oluşturan rakamlar birbirinden farklıdır.'],
+      model(P) {
+        const n = P.n, m = P.m || P.n, K = P.kk || [];
+        const beyaz = (r, c) => r >= 0 && r < n && c >= 0 && c < m && !(K[r] && K[r][c]);
+        const M = yeniModel(n, m, new Array(n * m).fill(aralik(1, 9)), false, sayiAd);
+        M.aktif = [...Array(n * m)].map((_, i) => beyaz(Math.floor(i / m), i % m));
+        M.bas = M.bas.map((b, i) => (M.aktif[i] ? b : 1));
+        verilenler(M, Object.assign({}, P, { m }), 1, 9);
+        let say = 0;
+        for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) {
+          const k = K[r] && K[r][c];
+          if (!k) continue;
+          for (const [yon, dr, dc, t] of [['yatay', 0, 1, k.s], ['dikey', 1, 0, k.a]]) {
+            const T = String(t ?? '').trim();
+            if (!T) continue;
+            const h = [];
+            for (let y = r + dr, x = c + dc; beyaz(y, x); y += dr, x += dc) h.push(y * m + x);
+            if (!h.length) throw new Error(`${hc(r, c)}: ${yon} ${T} toplamının ${yon === 'yatay' ? 'sağında' : 'altında'} beyaz kare yok.`);
+            if (!/^\d+$/.test(T)) throw new Error(`${hc(r, c)}: "${T}" sayı değil.`);
+            const hedef = +T, ad = `${hc(r, c)} ${yon} (${hedef})`;
+            M.kisit.push({ k: 'farkli', h, ad });
+            const kombi = kakuroKombi(h.length, hedef);
+            if (!kombi.length) throw new Error(`${ad}: ${h.length} farklı rakamla ${hedef} toplamı yapılamaz.`);
+            M.kisit.push({ k: 'kosul', h, ad, metin: `${h.length} karenin toplamı ${hedef}, rakamlar farklı`, test: (v) => v.reduce((a, b) => a + b, 0) === hedef && new Set(v).size === v.length,
+              anlat: (st, sil) => {
+                const uyan = kombi.filter((K) => kumeSigar(K, h.map((x) => st.d[x])));
+                const kume = (K) => '{' + K.join(', ') + '}';
+                const tablo = kombi.length === 1 ? `${h.length} karede ${hedef} toplamı TEK yolla yapılır: ${kume(kombi[0])}` : `${h.length} karede ${hedef} toplamının rakam kümeleri: ${kombi.map(kume).join(', ')}`;
+                const elenen = kombi.filter((K) => !uyan.includes(K));
+                return `${ad}: ${tablo}.${elenen.length ? ` Kesişen toplamlardan gelen bilgilerle ${elenen.map(kume).join(', ')} olmuyor; geriye ${uyan.map(kume).join(', ')} kalıyor.` : ''} Buna göre: ${sil.map(([x, m]) => `${hAd(M, x)} ≠ ${degs(m).join(', ')}`).join('; ')}.`;
+              } });
+            say++;
+          }
+        }
+        if (!say) throw new Error('Hiç toplam girilmedi.');
+        return bitir(M);
+      },
+    },
+    carpmaca: {
+      ad: 'Çarpmaca',
+      kural: ['Her satıra ve her sütuna yalnızca iki sayı yazılır; öbür kareler boş kalır.', 'Satırdaki (sütundaki) iki sayının çarpımı, satırın solundaki (sütunun üstündeki) sayıdır.', 'Yalnız sol üstte yazan aralıktaki sayılar kullanılır; bir sayı tabloda bir kez kullanılır (ayarlardan kaldırılabilir).'],
+      model(P) {
+        const n = P.n, a = P.aralik || '1-9', mm = String(a).match(/^\s*(\d+)\s*[-–]\s*(\d+)\s*$/);
+        if (!mm) throw new Error(`Sayı aralığı "${a}" anlaşılmadı (ör. 1-8).`);
+        const A = +mm[1], B = +mm[2];
+        if (A < 1 || B > 30 || A > B) throw new Error('Sayı aralığı 1-30 içinde olmalı.');
+        const sat = [...Array(n)].map((_, r) => sayiOku((P.sol || [])[r])), sut = [...Array(n)].map((_, c) => sayiOku((P.ust || [])[c]));
+        const tek = !P.tekrar;
+        const uyar = (T, v) => !T || (T % v === 0 && T / v >= A && T / v <= B && (!tek || T / v !== v));
+        const bas = [];
+        for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { let b = 1; for (let v = A; v <= B; v++) if (uyar(sat[r], v) && uyar(sut[c], v)) b |= 1 << v; bas.push(b); }
+        const M = yeniModel(n, n, bas, false, (v) => (v ? String(v) : '·'), (v) => (v ? String(v) : 'boş'));
+        verilenler(M, Object.assign({}, P, { m: n }), A, B);
+        const kural = (h, T, ad) => M.kisit.push({ k: 'kosul', h, ad, metin: T ? `iki sayı, çarpımı ${T}` : 'yalnız iki sayı', test: (v) => { const x = v.filter(Boolean); return x.length === 2 && (!T || x[0] * x[1] === T); } });
+        for (let r = 0; r < n; r++) kural([...Array(n)].map((_, c) => r * n + c), sat[r], `${r + 1}. satır`);
+        for (let c = 0; c < n; c++) kural([...Array(n)].map((_, r) => r * n + c), sut[c], `${HARF[c]} sütunu`);
+        if (tek) {
+          if (2 * n > B - A + 1) throw new Error(`${2 * n} sayı gerekiyor ama aralıkta ${B - A + 1} sayı var; "sayı tekrar edebilir" seçeneğini açın.`);
+          M.kismi = (st) => { const gor = new Map(); for (let i = 0; i < M.N; i++) { if (!st.yaz[i]) continue; const v = tekDeg(st.d[i]); if (!v) continue; if (gor.has(v)) return { metin: `${v} sayısı iki kez kullanılıyor (${hAd(M, gor.get(v))} ve ${hAd(M, i)}).`, h: [gor.get(v), i] }; gor.set(v, i); } return null; };
+          M.son = (v) => { const x = v.filter(Boolean); return new Set(x).size !== x.length ? 'Bir sayı iki kez kullanılmış.' : null; };
+        }
+        return bitir(M);
+      },
+    },
+    piramit: {
+      ad: 'Sihirli Piramit',
+      kural: ['Tepedeki daireden başlanır; her basamakta bir daire seçilerek aşağı inilir.', 'Bir daireden alt basamakta ancak ona değen iki daireden birine (sol altı ya da sağ altı) inilir.', 'Seçilen dairelerdeki rakamların hepsi birbirinden farklıdır.', 'Soru: ok ile gösterilen basamaklarda kullanılan rakamların toplamı.'],
+      model(P) {
+        const S = (P.satirlar || []).map((x) => (Array.isArray(x) ? x : String(x).trim().split(/[\s,]+/)).map((y) => String(y).trim()).filter(Boolean));
+        const k = S.length;
+        if (k < 2) throw new Error('Piramit en az 2 basamak olmalı.');
+        S.forEach((sat, i) => { if (sat.length !== i + 1) throw new Error(`${i + 1}. basamakta ${i + 1} rakam olmalı; ${sat.length} rakam var.`); sat.forEach((x) => { if (!/^\d+$/.test(x)) throw new Error(`${i + 1}. basamakta "${x}" rakam değil.`); }); });
+        const M = yeniModel(k, 1, S.map((_, i) => aralik(0, i)), false, (v) => `${v + 1}. daire`);
+        M.adlar = S.map((_, i) => `${i + 1}. basamak`);
+        M.degMetinH = (i, v) => `soldan ${v + 1}. daire (${S[i][v]})`;
+        M.degAdH = (i, v) => `${S[i][v]}`;
+        M.satirlar = S;
+        for (let i = 0; i + 1 < k; i++) M.kisit.push({ k: 'kosul', h: [i, i + 1], ad: `${i + 1}→${i + 2}. basamak`, metin: 'alt basamakta yalnız değdiği iki daireden birine inilir', test: (v) => v[1] === v[0] || v[1] === v[0] + 1 });
+        for (let i = 0; i < k; i++) for (let j = i + 1; j < k; j++) M.kisit.push({ k: 'kosul', h: [i, j], ad: `${i + 1}. ve ${j + 1}. basamak`, metin: 'aynı rakam iki kez kullanılamaz', test: (v) => S[i][v[0]] !== S[j][v[1]] });
+        const ok = (P.ok || []).map(Number).filter((x) => x >= 0 && x < k);
+        M.cevap = ok.length ? (v) => { const x = ok.map((i) => +S[i][v[i]]), t = x.reduce((a, b) => a + b, 0); return { metin: `${t} (${x.join(' + ')})`, sayi: t, anahtar: t }; } : null;
+        return bitir(M);
+      },
+    },
+    cit: {
+      ad: 'Çit', ikili: true,
+      kural: ['Noktalar yatay ve dikey çizgilerle birleştirilerek tek bir kapalı çit çizilir.', 'Hücredeki sayı (0-3), o hücrenin kaç kenarının çit olduğunu gösterir. Sayısız hücreler serbesttir.', 'Çizgiler kesişmez, kollara ayrılmaz: her noktadan ya hiç çizgi geçmez ya da tam 2 çizgi geçer.', 'Soru: çitin içinde kalan sayıların toplamı.'],
+      model(P) {
+        const n = P.n, m = P.m || P.n, H = (n + 1) * m;
+        const yatay = (r, c) => r * m + c, dikey = (r, c) => H + r * (m + 1) + c, nokta = (r, c) => r * (m + 1) + c;
+        const kenarlar = [], adlar = [];
+        for (let r = 0; r <= n; r++) for (let c = 0; c < m; c++) { kenarlar.push([nokta(r, c), nokta(r, c + 1)]); adlar.push(r < n ? `${hc(r, c)} üst kenarı` : `${hc(n - 1, c)} alt kenarı`); }
+        for (let r = 0; r < n; r++) for (let c = 0; c <= m; c++) { kenarlar.push([nokta(r, c), nokta(r + 1, c)]); adlar.push(c < m ? `${hc(r, c)} sol kenarı` : `${hc(r, m - 1)} sağ kenarı`); }
+        const M = yeniModel(1, kenarlar.length, new Array(kenarlar.length).fill(3), true, (v) => (v ? '━' : '×'), (v) => (v ? 'çit' : 'boş'));
+        M.adlar = adlar; M.verilen = new Array(M.N).fill(false); M.kenar = { tur: 'cit', n, m, yatay, dikey };
+        ikiliKesin(M, 'çit olur', 'boş kalır');
+        let ipucu = 0;
+        for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) {
+          const t = hucreYazi(P, r, c);
+          if (t === '') continue;
+          if (!/^[0-3]$/.test(t)) throw new Error(`${hc(r, c)} hücresindeki "${t}" olmaz; 0, 1, 2 ya da 3 yazın.`);
+          ipucu++;
+          M.kisit.push({ k: 'sayi', adet: +t, h: [yatay(r, c), yatay(r + 1, c), dikey(r, c), dikey(r, c + 1)], ad: `${hc(r, c)} (${t})`, metin: `${t} kenarı çit olmalı` });
+        }
+        if (!ipucu) throw new Error('Hiç sayı girilmedi.');
+        const Ag = kenarAg((n + 1) * (m + 1), kenarlar);
+        for (let r = 0; r <= n; r++) for (let c = 0; c <= m; c++) {
+          const ad = r < n && c < m ? `${hc(r, c)} sol üst köşesi` : r < n ? `${hc(r, m - 1)} sağ üst köşesi` : c < m ? `${hc(n - 1, c)} sol alt köşesi` : `${hc(n - 1, m - 1)} sağ alt köşesi`;
+          M.kisit.push({ k: 'kosul', h: Ag.kom[nokta(r, c)].slice(), ad, metin: 'bu noktadan ya hiç ya da tam 2 çizgi geçer', test: (v) => { const s = v.reduce((a, b) => a + b, 0); return s === 0 || s === 2; } });
+        }
+        tekDongu(M, Ag, 'Çit');
+        M.cevap = (v) => {
+          const ic = [], x = [];
+          for (let r = 0; r < n; r++) { let k = 0; for (let c = 0; c < m; c++) { if (v[dikey(r, c)]) k++; const t = hucreYazi(P, r, c); if (k % 2 && t !== '') { ic.push(hc(r, c)); x.push(+t); } } }
+          const t = x.reduce((a, b) => a + b, 0);
+          return { metin: `${t} (${x.join(' + ') || 'içeride sayı yok'}; ${ic.join(', ') || '-'})`, sayi: t, anahtar: t };
+        };
+        M.icDis = (v) => { const R = []; for (let r = 0; r < n; r++) { let k = 0; for (let c = 0; c < m; c++) { if (v[dikey(r, c)]) k++; R.push(k % 2 === 1); } } return R; };
+        return bitir(M);
+      },
+    },
+    patika: {
+      ad: 'Patika', ikili: true,
+      kural: ['İçi boş bütün karelerden yatay ve dikey geçen tek bir kapalı yol çizilir.', 'İçi siyah karelerden geçilmez. Çapraz gidilmez, yol kendini kesmez: her boş kareden yol tam bir kez geçer (karenin 2 kenarı kullanılır).', 'Soru: ok gösterilen satıra sırasıyla gelen çizgi parçaları (│ ─ └ ┘ ┌ ┐, siyah kare ■).'],
+      model(P) {
+        const n = P.n, m = P.m || P.n, siyah = (r, c) => !!(P.siyah && P.siyah[r] && P.siyah[r][c]);
+        const kenarlar = [], adlar = [];
+        for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) {
+          if (siyah(r, c)) continue;
+          if (c + 1 < m && !siyah(r, c + 1)) { kenarlar.push([r * m + c, r * m + c + 1]); adlar.push(`${hc(r, c)}–${hc(r, c + 1)} arası`); }
+          if (r + 1 < n && !siyah(r + 1, c)) { kenarlar.push([r * m + c, (r + 1) * m + c]); adlar.push(`${hc(r, c)}–${hc(r + 1, c)} arası`); }
+        }
+        if (!kenarlar.length) throw new Error('Tabloda boş kare yok.');
+        const M = yeniModel(1, kenarlar.length, new Array(kenarlar.length).fill(3), true, (v) => (v ? '━' : '×'), (v) => (v ? 'yol' : 'yolsuz'));
+        M.adlar = adlar; M.verilen = new Array(M.N).fill(false); M.kenar = { tur: 'patika', n, m, kenarlar };
+        ikiliKesin(M, 'yoldur', 'yol değildir');
+        const Ag = kenarAg(n * m, kenarlar);
+        for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) {
+          if (siyah(r, c)) continue;
+          const h = Ag.kom[r * m + c];
+          if (h.length < 2) throw new Error(`${hc(r, c)} karesi çıkmaz: en az iki boş komşusu olmalı.`);
+          M.kisit.push({ k: 'sayi', adet: 2, h: h.slice(), ad: `${hc(r, c)} karesi`, metin: 'yol bu kareye bir girip bir çıkar (2 kenar)' });
+        }
+        tekDongu(M, Ag, 'Yol');
+        M.sekil = (v, r, c) => {
+          if (siyah(r, c)) return '■';
+          const yon = { u: 0, d: 0, l: 0, rr: 0 };
+          Ag.kom[r * m + c].forEach((e) => { if (!v[e]) return; const [a, b] = kenarlar[e], o = a === r * m + c ? b : a; if (o === r * m + c - m) yon.u = 1; else if (o === r * m + c + m) yon.d = 1; else if (o === r * m + c - 1) yon.l = 1; else yon.rr = 1; });
+          return yon.u && yon.d ? '│' : yon.l && yon.rr ? '─' : yon.u && yon.rr ? '└' : yon.u && yon.l ? '┘' : yon.d && yon.rr ? '┌' : yon.d && yon.l ? '┐' : '?';
+        };
+        const NORM = { '|': '│', I: '│', l: '│', 1: '│', '┃': '│', '-': '─', _: '─', '—': '─', '–': '─', '━': '─', L: '└', '╰': '└', J: '┘', '╯': '┘', F: '┌', r: '┌', 'Γ': '┌', '╭': '┌', 7: '┐', '╮': '┐', '#': '■', X: '■', x: '■', B: '■', '█': '■', '▉': '■' };
+        const norm = (t) => [...String(t).replace(/\s/g, '')].map((ch) => NORM[ch] || ch).join('');
+        M.cevap = (P.soru || []).length ? (v) => { const x = P.soru.map(([r, c]) => M.sekil(v, r, c)).join(''); return { metin: x, anahtar: x, esle: (t) => norm(t) === x }; } : null;
+        return bitir(M);
+      },
+    },
+    abc: {
+      ad: 'ABC Bağlama', ikili: true,
+      kural: ['Aynı harfler yatay ya da dikey ilerleyen çizgilerle birbirine bağlanır.', 'Bütün noktalar kullanılır; her noktadan tam bir çizgi geçer.', 'Çapraz gidilmez, harflerin üzerinden geçilmez, çizgiler birbirini kesmez.', 'Soru: yıldızlı noktalardan geçen çizgilerin harfleri (şıklarda sıra önemli değil).'],
+      model(P) {
+        const n = P.n, m = P.m || P.n, harf = (r, c) => hucreYazi(P, r, c).toUpperCase();
+        const kenarlar = [], adlar = [];
+        for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) {
+          if (c + 1 < m) { kenarlar.push([r * m + c, r * m + c + 1]); adlar.push(`${hc(r, c)}–${hc(r, c + 1)} arası`); }
+          if (r + 1 < n) { kenarlar.push([r * m + c, (r + 1) * m + c]); adlar.push(`${hc(r, c)}–${hc(r + 1, c)} arası`); }
+        }
+        const M = yeniModel(1, kenarlar.length, new Array(kenarlar.length).fill(3), true, (v) => (v ? '━' : '×'), (v) => (v ? 'çizgi' : 'boş'));
+        M.adlar = adlar; M.verilen = new Array(M.N).fill(false); M.kenar = { tur: 'abc', n, m, kenarlar };
+        ikiliKesin(M, 'çizilir', 'çizilmez');
+        const Ag = kenarAg(n * m, kenarlar), say = {};
+        for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) {
+          const h = harf(r, c), d = Ag.kom[r * m + c].slice();
+          if (h && !/^[A-Z]$/.test(h)) throw new Error(`${hc(r, c)}: "${h}" harf değil.`);
+          if (h) say[h] = (say[h] || 0) + 1;
+          M.kisit.push(h ? { k: 'sayi', adet: 1, h: d, ad: `${hc(r, c)} (${h})`, metin: 'harften tek çizgi çıkar' } : { k: 'sayi', adet: 2, h: d, ad: `${hc(r, c)} noktası`, metin: 'noktadan bir çizgi geçer (2 kenar)' });
+        }
+        for (const h in say) if (say[h] !== 2) throw new Error(`${h} harfi ${say[h]} kez yazılmış; her harf tam 2 kez olmalı.`);
+        if (!Object.keys(say).length) throw new Error('Hiç harf girilmedi.');
+        const harfI = (d) => harf(Math.floor(d / m), d % m);
+        const denetle = (al, son) => {
+          for (const p of Ag.parcalar(al)) {
+            if (p.kapali) return { metin: `${veVirgul(p.dugum.map((d) => hc(Math.floor(d / m), d % m)))} kendi içinde kapalı bir halka oluyor; çizgi harften harfe gitmeli.`, h: p.kenar };
+            const H = p.dugum.map(harfI).filter(Boolean);
+            if (H.length === 2 && H[0] !== H[1]) return { metin: `${H[0]} ile ${H[1]} birbirine bağlanıyor; yalnız aynı harfler bağlanır.`, h: p.kenar };
+            if (son && H.length !== 2) return { metin: 'Bir çizgi iki harfi bağlamıyor.', h: p.kenar };
+          }
+          return null;
+        };
+        M.kismi = (st) => denetle((e) => (st.yaz[e] ? tekDeg(st.d[e]) : -1), false);
+        M.son = (v) => { const e = denetle((x) => v[x], true); return e ? e.metin : null; };
+        M.harfHarita = (v) => { const R = new Array(n * m).fill(''); for (const p of Ag.parcalar((x) => v[x])) { const H = p.dugum.map(harfI).find(Boolean) || ''; p.dugum.forEach((d) => { R[d] = H; }); } return R; };
+        M.cevap = (P.soru || []).length ? (v) => {
+          const H = M.harfHarita(v), x = P.soru.map(([r, c]) => H[r * m + c] || '?');
+          const sirali = x.slice().sort().join('');
+          return { metin: x.join('-') + ' (sıra önemsiz)', anahtar: sirali, esle: (t) => [...t.toUpperCase().replace(/[^A-Z]/g, '')].sort().join('') === sirali };
+        } : null;
+        return bitir(M);
+      },
+    },
+    pentomino: {
+      ad: 'Pentominolar', ikili: true,
+      kural: ['Verilen parçaların hepsi birer kez kullanılarak beyaz alan boşluksuz doldurulur; siyah karelere parça konmaz.', 'Parçalar istenen yönde döndürülebilir (ayarlardan ters çevirme de açık/kapalı yapılabilir).', 'Soru: soru işaretli kareye hangi parça (renk) gelir.'],
+      model(P) {
+        const n = P.n, m = P.m || P.n, siyah = (r, c) => !!(P.siyah && P.siyah[r] && P.siyah[r][c]);
+        const parca = (P.parcalar || []).filter((p) => p && (p.harf || (p.sekil && String(p.sekil).trim())));
+        if (!parca.length) throw new Error('Parça seçilmedi.');
+        const ayna = P.ayna !== false;
+        let beyaz = 0;
+        for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) if (!siyah(r, c)) beyaz++;
+        const sekil = parca.map(parcaSekli), alan = sekil.reduce((a, s) => a + s.length, 0);
+        if (alan !== beyaz) throw new Error(`Parçalar ${alan} kare, beyaz alan ${beyaz} kare: tutmuyor.`);
+        const yer = [], adlar = [], pAd = parca.map((p, k) => (p.ad ? `${p.ad}${p.harf ? ' (' + p.harf + ')' : ''}` : `${k + 1}. parça${p.harf ? ' (' + p.harf + ')' : ''}`));
+        parca.forEach((p, k) => {
+          for (const Y of pentoYon(sekil[k], ayna)) {
+            const R = Math.max(...Y.map((x) => x[0])), C = Math.max(...Y.map((x) => x[1]));
+            for (let dr = 0; dr + R < n; dr++) for (let dc = 0; dc + C < m; dc++) {
+              const h = Y.map(([r, c]) => [r + dr, c + dc]);
+              if (h.some(([r, c]) => siyah(r, c))) continue;
+              yer.push({ k, h: h.map(([r, c]) => r * m + c) });
+              adlar.push(`${pAd[k]} → ${h.map(([r, c]) => hc(r, c)).join('-')}`);
+            }
+          }
+        });
+        const M = yeniModel(1, yer.length, new Array(yer.length).fill(3), true, (v) => (v ? '✓' : '×'), (v) => (v ? 'seçili' : 'seçilmemiş'));
+        M.adlar = adlar; M.verilen = new Array(M.N).fill(false); M.pento = { n, m, yer, pAd, parca };
+        M.kesinMetin = (i, v) => `${pAd[yer[i].k]} ${yer[i].h.map((x) => hc(Math.floor(x / m), x % m)).join(', ')} karelerine ${v ? 'konur' : 'konamaz'}`;
+        parca.forEach((p, k) => {
+          const h = yer.map((y, i) => (y.k === k ? i : -1)).filter((i) => i >= 0);
+          if (!h.length) throw new Error(`${pAd[k]} tabloya hiçbir yerde sığmıyor.`);
+          M.kisit.push({ k: 'sayi', adet: 1, h, ad: `${pAd[k]} yerleşimleri`, metin: 'parça tam bir kez kullanılmalı' });
+        });
+        for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) {
+          if (siyah(r, c)) continue;
+          const i = r * m + c, h = yer.map((y, j) => (y.h.includes(i) ? j : -1)).filter((j) => j >= 0);
+          if (!h.length) throw new Error(`${hc(r, c)} karesine hiçbir parça uymuyor.`);
+          M.kisit.push({ k: 'sayi', adet: 1, h, ad: `${hc(r, c)} karesini örten yerleşimler`, metin: 'kare tam bir parçayla örtülmeli' });
+        }
+        M.parcaHarita = (v) => { const R = new Array(n * m).fill(-1); v.forEach((x, j) => { if (x) yer[j].h.forEach((i) => { R[i] = yer[j].k; }); }); return R; };
+        M.cevap = (P.soru || []).length ? (v) => {
+          const H = M.parcaHarita(v), K = P.soru.map(([r, c]) => H[r * m + c]);
+          const ad = K.map((k) => (k >= 0 ? (parca[k].ad || pAd[k]) : '?'));
+          return { metin: K.map((k) => (k >= 0 ? pAd[k] : '?')).join(', '), anahtar: K.join(','), esle: (t) => { const L = t.split(/\s*[,;]\s*/).map(trKucuk); return L.length === K.length && L.every((x, j) => K[j] >= 0 && (x === trKucuk(parca[K[j]].ad || '') || x === trKucuk(parca[K[j]].harf || '') || x === trKucuk(pAd[K[j]]))); } };
+        } : null;
+        return bitir(M);
+      },
+    },
+    numbers: {
+      ad: 'Numbers',
+      kural: ['3×3 tabloya 1-9 (4×4 tabloya 1-16) sayıları birer kez yerleştirilir.', 'Her ipucu bir desendir: ★ işaretli karelere yanında yazan sayılar (herhangi sırayla) gelir; X işaretli karelere yanında yazan sayılar gelemez.', '"★+★ = 11" gibi ipuçlarında yıldızlı karelerin toplamı verilir; "★+★ = ★" ise yıldızlardan birinin öbürlerinin toplamı olduğunu söyler.', 'Tablonun tamamı verilmeyen (parça) desenler tabloda sığdığı her yere kaydırılarak denenir; döndürülmez.'],
+      model(P) { return desenModel(P, 'numbers'); },
+    },
+    colours: {
+      ad: 'Colours',
+      kural: ['3×3 tabloya 9 farklı renkteki daireler birer kez yerleştirilir.', 'Her ipucu bir desendir: ✓ işaretli karelere yanında gösterilen renkler (herhangi sırayla) gelir; X işaretli karelere yanındaki renkler gelemez.', 'Tablonun tamamı verilmeyen (parça) desenler tabloda sığdığı her yere kaydırılarak denenir; döndürülmez.'],
+      model(P) { return desenModel(P, 'colours'); },
+    },
+    metaforms: {
+      ad: 'Metaforms',
+      kural: ['3×3 tabloya 9 parça (kırmızı/sarı/mavi × kare/daire/üçgen) birer kez yerleştirilir.', 'Her ipucu bir desendir: taralı kare, ipucundaki parçanın yeridir; X işaretli kareye o parça gelemez; içinde parça (ya da renk kalemi / boş şekil) çizili kareye o parça (o renkten ya da o şekilden bir parça) gelir.', 'Kalem: rengi belli şekli belirsiz; içi boş şekil: şekli belli rengi belirsiz parça.', 'Taralı kareli desen tabloda sığdığı en az bir yere oturur (kaydırılır, döndürülmez).', 'Taralı karesi olmayan (yalnız X içeren) desen her konumda geçerlidir: parça, deseni tablonun neresine koysak X işaretli karelere gelmez.'],
+      model(P) { return desenModel(P, 'metaforms'); },
+    },
+  });
+
+  // ------------------------------------------------------------------ kısa yollar / taktikler (çapraz okumada elle kontrol için)
+  const TAKTIK = {
+    sudoku: ['Tek aday: bir hücreye satır, sütun ve kutudan sonra yalnız bir rakam kalır.', 'Tek yer: bir rakam satırda/sütunda/kutuda yalnız bir hücreye girebilir.', 'Çift ikizler: aynı birimde iki hücre yalnız aynı iki rakamı alabiliyorsa o rakamlar birimin öbür hücrelerinden silinir.', 'Kutu-satır etkileşimi: bir rakam kutuda yalnız bir satırda olabiliyorsa o satırın kutu dışındaki hücrelerine gelemez.'],
+    bolgesel: ['Sudoku taktiklerinin hepsi geçerli; bölgeler düzensiz olduğu için bölge-satır kesişimlerine bakın.', 'Bölge bir satır/sütuna çoğunlukla taşıyorsa, taşan hücreler ile satırda kalan hücreler aynı rakamları paylaşır.'],
+    futoshiki: ['Uç değerler: < işaretinin büyük tarafına 1, küçük tarafına n gelemez.', 'Zincir: a<b<c gibi uzun zincirde en küçük hücre en fazla n−(zincir uzunluğu−1) olur.', 'Satır/sütun tek yer kuralı Sudoku gibi işler.'],
+    kendoku: ['Tek hücreli kafes doğrudan verilen rakamdır.', 'Büyük çarpım/toplamlar az seçenek bırakır (ör. 4×4’te 2 hücreli 12× → {3,4}).', 'Bir satırın toplamı 1+…+n’dir: satırı tam kaplayan kafeslerden kalan hücre hesaplanır.', 'Bölme/çıkarma kafeslerinde aynı rakam iki kez gelemez (aynı satır/sütundaysa).'],
+    apartmanlar: ['Kenarda 1: o yöndeki ilk apartman n katlıdır.', 'Kenarda n: sıra 1,2,…,n diye artar.', 'k ipucu: ilk hücre en fazla n−k+1 olabilir.', 'Karşılıklı ipuçları toplamı en fazla n+1’dir.'],
+    yildiz: ['Yıldızın 8 komşusu boştur.', 'Bir bölge tek satıra (sütuna) sığıyorsa o satırın başka bölgelerine yıldız gelmez.', 'k bölge tam k satırın içinde kalıyorsa o satırlardaki öbür bölgelere yıldız gelmez.', '2×2 karede en fazla 1 yıldız olur.'],
+    karalama: ['Blokların toplamı + aradaki boşluklar sıra uzunluğuna eşitse sıra kesin dolar.', 'Örtüşme: blok sola ve sağa yaslandığında iki konumda da dolu kalan kareler kesin doludur.', 'Kesin boşlar ve kenarlar blokların sığabileceği yerleri daraltır.'],
+    islem: ['Önce işlem önceliği (× ve ÷ önce) uygulanır.', 'Büyük çarpım sonuçları az rakam çifti bırakır; 1–9 her biri bir kez kullanılır.', 'Bölme olan satırda bölünen bölenin katı olmalıdır.'],
+    amiral: ['0 olan satır/sütun tamamen sudur.', 'Gemi parçasının çapraz komşuları her zaman sudur.', 'Uç parçanın düz tarafı gemi, öbür üç yanı sudur; tek gemi (daire) dört yanı su.', 'En uzun gemiden başlayın: sığabileceği yer sayısı azdır.'],
+    kakuro: ['Tek kombinasyonlu toplamlar: 2 karede 3={1,2}, 4={1,3}, 16={7,9}, 17={8,9}; 3 karede 6={1,2,3}, 7={1,2,4}, 23={6,8,9}, 24={7,8,9}; 4 karede 10={1,2,3,4}, 11={1,2,3,5}, 29={5,7,8,9}, 30={6,7,8,9}.', 'Toplamdan büyük ya da toplam−rakam>9 yapan rakamlar silinir; çift toplamlı 2 karede toplamın yarısı gelemez.', 'Kesişim: bir hücre hem yatay hem dikey kümenin ortak rakamı olmalıdır.', '9 karelik toplam hep 45; 8 karede eksik rakam 45−toplamdır.'],
+    carpmaca: ['Sonucu çarpanlarına ayırın: aralıktaki sayılarla kaç farklı çift yapılabildiğine bakın (ör. 1-8 aralığında 21=3×7 tek).', 'Asal büyük sonuçlar (ör. 7, 5) içinde 1 bulunmasını zorlar.', 'Bir sayı tabloda bir kez kullanılır: tek çifti olan satır/sütundan başlayıp o sayıları başka yerlerden silin.', 'Her satır ve sütunda tam iki sayı vardır; öbür kareler boştur (0 sayılır).'],
+    piramit: ['Tepedeki rakam kesin kullanılır: alttaki basamaklarda o rakama inilmez.', 'Her basamaktan bir daire seçilir ve yalnız değdiği iki daireye inilir.', 'Bir basamaktaki ulaşılabilir dairelerin hepsi kullanılmış rakamsa o yol tıkanır; geri dönüp öbür daireyi seçin.', 'Basamak sayısı kadar FARKLI rakam kullanılır.'],
+    cit: ['0’ın dört kenarı boştur; 3’ün en az üç kenarı çizilidir.', 'Köşedeki 3: köşenin iki kenarı çizilir. Köşedeki 1: köşenin iki kenarı boştur. Köşedeki 2: köşeden çıkan iki dış kenarın çizildiği bilinir.', 'Yan yana iki 3: aralarındaki kenar ve iki dış kenar çizilir. Çapraz iki 3: ortak köşeden uzak dış köşelerin iki kenarı çizilir.', 'Her noktadan 0 ya da 2 çizgi geçer; çizgi kollara ayrılmaz, erken kapanmaz (tek halka).', 'İç-dış kuralı: bir hücrenin dışarıya olan yolu tek sayıda çizgi keserse hücre çitin içindedir.'],
+    patika: ['Köşe kare ve iki komşusu olan kare: yol bu iki komşuya kesin gider.', 'Siyah kareye ya da kenara değen karede yol, kalan yönlere döner.', 'Her boş kareden yol tam bir kez geçer (2 kenar); yol erken kapanamaz.', 'Satır/sütundan geçen yol sayısı çifttir (kapalı halka).'],
+    abc: ['Harften tek çizgi çıkar; iki tarafı kapalı harfin yolu bellidir.', 'Zorunlu hamle: bir boş noktanın yalnız iki boş komşusu kaldıysa çizgi ikisinden de geçer.', 'Çıkmaz nokta olmaz: her nokta iki çizgiyle bağlanmalıdır.', 'Bölge kontrolü: bir harf kendi eşine ulaşamıyorsa ya da hiçbir harfin ulaşamadığı boş bölge kalıyorsa yol yanlıştır.', 'Kenar boyunca giden harfler çoğunlukla kenarı izler.'],
+    pentomino: ['Önce en az yere sığan parçayı yerleştirin (X, I ve U çoğu zaman azdır).', 'Siyah karelerin çevirdiği dar bölgelere sığabilecek parçaları sayın; 5’in katı olmayan bölge kalamaz.', 'Bir kareyi tek parça örtebiliyorsa o parça oraya gelir.'],
+    numbers: ['Tek sayı-tek yıldız ipuçları doğrudan yerleşir; buradan başlayın.', 'Toplam ipuçlarında yerleşmiş sayıyı çıkarıp kalanı bulun.', '"★+★=★" ipucunda en büyük sayı öbür ikisinin toplamıdır.', 'Tablo 1–9 (1–16) her biri bir kez: son kalan sayı boş kareye gider.'],
+    colours: ['Tam tablo veren ipuçları kesin yer verir; parça desenler (sütun, satır, çapraz) yalnız uyduğu konumlara kaydırılır.', 'Çapraz (köşegen) desen 3×3’te yalnız ana köşegene sığar.', 'İki ipucunun ortak rengi, iki desenin kesiştiği karededir.', 'Şıklardaki renk sırası soru işaretlerinin sırasıyla aynı olmayabilir: renk kümesine bakın.'],
+    metaforms: ['Desenin tabloya sığdığı konumları sayın; büyük desenler az konuma sığar (3 hücrelik köşegen tek konum).', 'Taralı kare parçanın yeridir; içinde parça çizili kare o parçanın yeridir.', 'Taralı karesi olmayan X deseni her konumda geçerlidir: parça X’lerin gösterdiği satır/sütun konumuna hiç gelmez.', 'Her renk-şekil parçası bir kez kullanılır: 9 kare, 9 parça.', 'Şıklarda sıra soru işaretlerinin sırasıyla aynı olmayabilir.'],
+  };
+  for (const k in TAKTIK) if (TURLER[k]) TURLER[k].taktik = TAKTIK[k];
+
+  // ------------------------------------------------------------------ cevap
+  function cevap(P, M, v) {
+    if (M.cevap) return M.cevap(v);
+    const S = (P.soru || []).map(([r, c]) => r * M.C + c);
+    if (!S.length) return null;
+    const x = S.map((h) => v[h]);
+    if (M.ikili) {
+      const ikiliHarf = { karalama: ['B', 'D'], amiral: ['B', 'G'], yildiz: ['·', '★'] }[P.tip] || ['0', '1'];
+      return { metin: x.map((a) => ikiliHarf[a]).join(''), sayi: x.filter((a) => a === 1).length, deger: x, harf: x.map((a) => ikiliHarf[a]).join('') };
+    }
+    const top = x.reduce((a, b) => a + b, 0);
+    return { metin: `${top} (${x.join(' + ')})`, sayi: top, deger: x };
+  }
+  function secenekEsle(sec, c) {
+    // seçenek metnini cevapla karşılaştır: sayı ise toplama/sayıya, harf dizisi ise desene
+    return sec.map((s) => {
+      const t = String(s).replace(/^[A-Ea-e]\)\s*/, '').trim();
+      if (!t) return false;
+      if (c.esle) return c.esle(t);
+      if (/^-?\d+$/.test(t)) return +t === c.sayi;
+      return c.harf != null && t.replace(/\s/g, '').toUpperCase() === c.harf.toUpperCase();
+    });
+  }
+
+  function modelKur(P) {
+    const T = TURLER[P.tip];
+    if (!T) throw new Error('Bu tür henüz eklenmedi: ' + P.tip);
+    return T.model(P);
+  }
+
+  const API = { TURLER, modelKur, tumCozumler, adimAdim, dogrula, cevap, secenekEsle, hAd, dm, tekDeg, degs, bitSay, HARF, kutuBolge, islemDeger, PENTO, pentoYon, desenYerler, RENK9, MF, kenarAg };
+  if (typeof module !== 'undefined' && module.exports) module.exports = API;
+  else KOK.Motor = API;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+// Her türden bir örnek (1. aşama: Eğitmen Masası bankası; 2. aşama: TAZOF Örnek Kitapçık ilkokul soruları)
+window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""],["4","","","","","2"],["2","1","","3","6",""],["","4","6","2","5",""],["","6","","","4",""],["","","","5","",""]],"bolge":[[0,0,0,1,1,1],[0,0,0,1,1,1],[2,2,2,3,3,3],[2,2,2,3,3,3],[4,4,4,5,5,5],[4,4,4,5,5,5]],"soru":[[3,5],[4,0],[5,1]],"secenek":["5","7","9","10"],"sorulan":""},"bolgesel":{"tip":"bolgesel","n":6,"m":6,"h":[["","","","","","6"],["","","2","","","1"],["","","","3","",""],["4","5","","6","2","3"],["1","","6","","","2"],["","","3","","","4"]],"bolge":[[2,2,2,3,3,3],[2,2,2,3,3,0],[5,5,5,5,3,0],[4,5,5,0,0,0],[4,4,4,0,1,1],[4,4,1,1,1,1]],"soru":[[0,1],[2,0],[4,3]],"secenek":["3","5","7","10"],"sorulan":""},"futoshiki":{"tip":"futoshiki","n":5,"m":5,"h":[["","","","",""],["","","","",""],["","","","",""],["","","","",""],["","","","",""]],"esit":[{"r":0,"c":1,"yon":"s","b":">"},{"r":0,"c":2,"yon":"a","b":"<"},{"r":0,"c":3,"yon":"s","b":"<"},{"r":0,"c":3,"yon":"a","b":"<"},{"r":1,"c":1,"yon":"s","b":"<"},{"r":1,"c":2,"yon":"a","b":">"},{"r":2,"c":1,"yon":"s","b":"<"},{"r":2,"c":1,"yon":"a","b":">"},{"r":2,"c":2,"yon":"s","b":"<"},{"r":3,"c":0,"yon":"s","b":">"},{"r":3,"c":0,"yon":"a","b":"<"},{"r":3,"c":2,"yon":"s","b":">"},{"r":3,"c":3,"yon":"s","b":">"},{"r":3,"c":4,"yon":"a","b":"<"},{"r":4,"c":2,"yon":"s","b":">"},{"r":4,"c":3,"yon":"s","b":"<"}],"soru":[[3,3],[4,2],[0,1]],"secenek":["8","9","10","11"],"sorulan":""},"kendoku":{"tip":"kendoku","n":4,"m":4,"h":[["","","",""],["","","",""],["","","",""],["","","",""]],"bolge":[[6,2,2,8],[1,2,7,4],[5,0,0,3],[5,5,3,3]],"soru":[[0,0],[1,1],[2,2],[3,3]],"etiket":{"0":"3-","1":"4","2":"6×","3":"7+","4":"1","5":"8+","6":"2","7":"3","8":"4"},"secenek":["9","11","12","15"],"sorulan":""},"apartmanlar":{"tip":"apartmanlar","n":4,"m":4,"h":[["","","",""],["","","",""],["","","",""],["","","",""]],"ust":["",1,"",""],"alt":["","","",""],"sol":["",3,"",1],"sag":[2,"","",2],"soru":[[0,0],[1,1],[2,2],[3,3]],"secenek":["8","10","12","16"],"sorulan":""},"yildiz":{"tip":"yildiz","n":6,"m":6,"h":[["","","","","",""],["","","","","",""],["","","","","",""],["","","","","",""],["","","","","",""],["","","","","",""]],"bolge":[[2,0,0,1,1,1],[2,0,0,1,1,1],[2,2,1,1,1,1],[2,2,2,1,3,5],[2,4,4,5,5,5],[4,4,4,4,4,5]],"soru":[[0,0],[1,1],[2,2],[3,3],[4,4],[5,5]],"secenek":["0","1","2","3"],"sorulan":""},"karalama":{"tip":"karalama","n":6,"m":6,"h":[["","","","","",""],["","","","","",""],["","","","","",""],["","","","","",""],["","","","","",""],["","","","","",""]],"ust":["3","2 1","1 1","2 2","1 1","3"],"sol":["1 2","1 1 1","2 1","1","2 2","1 2"],"soru":[[0,0],[1,1],[2,2],[3,3],[4,4],[5,5]],"secenek":["BDDBDB","DDDDDB","BBBBDB","DDDBDB"],"sorulan":""},"islem":{"tip":"islem","n":3,"m":3,"islem":{"so":[["×","×"],["+","-"],["×","+"]],"uo":[["×","×"],["-","×"],["×","+"]],"sat":[160,13,8],"sut":[72,1,21]},"h":[["4","",""],["9","7",""],["","",""]],"soru":[[2,1],[0,2],[2,2]],"secenek":["8","9","12","13"],"sorulan":""},"amiral":{"tip":"amiral","n":6,"m":6,"h":[["","","","","",""],["","","","","",""],["","","","","",""],["","","","","",""],["","","","","",""],["","","","","",""]],"sag":["3","2","1","0","3","0"],"ust":["2","1","1","2","1","2"],"gemiSabit":[[0,5],[1,0]],"filo":"3, 2, 2, 1, 1","soru":[[0,5],[1,4],[2,3],[3,2],[4,1],[5,0]],"secenek":["BBBGBG","BGGBBG","GBBBBB","GBGGBB"],"sorulan":""},"kakuro":{"tip":"kakuro","n":7,"m":7,"kk":[[{"s":"","a":""},{"s":"","a":""},{"s":"","a":""},{"a":"7","s":""},{"a":"4","s":""},{"s":"","a":""},{"s":"","a":""}],[{"s":"","a":""},{"s":"","a":""},{"a":"10","s":"3"},null,null,{"a":"10","s":""},{"s":"","a":""}],[{"s":"","a":""},{"a":"4","s":"11"},null,null,null,null,{"a":"3","s":""}],[{"a":"","s":"7"},null,null,{"s":"","a":""},{"a":"","s":"3"},null,null],[{"a":"","s":"3"},null,null,{"a":"6","s":""},{"a":"3","s":"4"},null,null],[{"s":"","a":""},{"a":"","s":"13"},null,null,null,null,{"s":"","a":""}],[{"s":"","a":""},{"s":"","a":""},{"a":"","s":"3"},null,null,{"s":"","a":""},{"s":"","a":""}]],"h":[["","","","","","",""],["","","","","","",""],["","","","","","",""],["","","","","","",""],["","","","","","",""],["","","","","","",""],["","","","","","",""]],"soru":[[2,3],[5,2],[5,5]],"secenek":["11","12","13","14"],"sorulan":"Kakuro ilkokul"},"carpmaca":{"tip":"carpmaca","n":4,"m":4,"aralik":"1-8","ust":["2","18","28","40"],"sol":["5","21","48","8"],"h":[["","","",""],["","","",""],["","","",""],["","","",""]],"soru":[[0,0],[1,1],[2,2],[3,3]],"tekrar":false,"secenek":["4","5","6","7"],"sorulan":"Çarpmaca ilkokul"},"piramit":{"tip":"piramit","satirlar":[["4"],["3","2"],["6","1","3"],["3","5","1","6"],["1","5","6","2","3"],["5","6","2","1","3","4"]],"ok":[1,5],"n":6,"m":1,"h":[[""],[""],[""],[""],[""],[""]],"soru":[],"secenek":["5","7","8","9"],"sorulan":"Piramit ilkokul"},"cit":{"tip":"cit","n":5,"m":5,"h":[["3","","2","",""],["","","2","0","2"],["","","","2",""],["1","1","","0","2"],["","2","3","2",""]],"soru":[],"secenek":["16","17","18","19"],"sorulan":"Çit ilkokul"},"patika":{"tip":"patika","n":6,"m":6,"siyah":[[false,false,false,false,false,false],[false,false,false,true,false,false],[false,false,true,false,false,true],[false,false,true,false,false,false],[false,true,false,false,false,false],[false,false,false,true,false,false]],"soru":[[1,0],[1,1],[1,2],[1,3],[1,4],[1,5]],"h":[["","","","","",""],["","","","","",""],["","","","","",""],["","","","","",""],["","","","","",""],["","","","","",""]],"secenek":["│└┐■┌┘","│┌┘■┌┘","│└┘■└┐","│└┘■┌┘"],"sorulan":"Patika ilkokul"},"abc":{"tip":"abc","n":6,"m":6,"h":[["C","","D","","","A"],["D","","","","",""],["","B","","C","",""],["","","","B","",""],["A","","","","",""],["","","","","",""]],"soru":[[1,3],[3,1],[3,5]],"secenek":["CDA","ABC","ABD","CBD"],"sorulan":"ABC ilkokul"},"pentomino":{"tip":"pentomino","n":5,"m":6,"siyah":[[true,true,false,true,true,true],[true,false,false,false,false,false],[false,false,false,false,false,false],[false,false,false,false,false,true],[true,false,true,false,false,true]],"soru":[[2,2]],"parcalar":[{"harf":"V","ad":"kırmızı"},{"harf":"Z","ad":"mavi"},{"harf":"F","ad":"koyu yeşil"},{"harf":"W","ad":"açık yeşil"}],"ayna":true,"h":[["","","","","",""],["","","","","",""],["","","","","",""],["","","","","",""],["","","","","",""]],"secenek":["açık yeşil","mavi","kırmızı","koyu yeşil"],"sorulan":"Pentomino ilkokul"},"numbers":{"tip":"numbers","n":3,"ipucu":[{"ogeler":"5 7 9","desen":[[".","*","."],[".","*","."],[".","*","."]],"toplam":""},{"ogeler":"","desen":[[".",".","."],[".",".","."],[".","*","*"]],"toplam":"11"},{"ogeler":"1","desen":[[".",".","."],[".",".","."],["*",".","."]],"toplam":""},{"ogeler":"4 5 6","desen":[["*","*","*"],[".",".","."],[".",".","."]],"toplam":""},{"ogeler":"","desen":[[".",".","*"],[".",".","."],["*",".","."]],"toplam":"7"},{"ogeler":"","desen":[[".",".","."],[".",".","*"],["*",".","."]],"toplam":"9"}],"soru":[[0,0],[1,0],[1,2]],"m":3,"h":[["","",""],["","",""],["","",""]],"secenek":["14","15","16","17"],"sorulan":"Numbers ilkokul"},"colours":{"tip":"colours","n":3,"ipucu":[{"ogeler":"yeşil, sarı, kırmızı","desen":[[".",".","."],["*",".","*"],[".","*","."]],"toplam":""},{"ogeler":"pembe, gri, siyah","desen":[[".",".","*"],[".","*","."],["*",".","."]],"toplam":""},{"ogeler":"lacivert, siyah, sarı","desen":[["*",".","."],["*",".","."],["*",".","."]],"toplam":""},{"ogeler":"mavi, kırmızı, turuncu","desen":[[".","*","."],[".",".","*"],[".",".","*"]],"toplam":""},{"ogeler":"kırmızı, pembe, mavi","desen":[[".",".","*"],[".",".","*"],[".",".","*"]],"toplam":""}],"soru":[[0,1],[0,2],[2,1]],"m":3,"renkler":["sarı","kırmızı","gri","mavi","yeşil","lacivert","turuncu","siyah","pembe"],"h":[["","",""],["","",""],["","",""]],"secenek":["mavi, yeşil, turuncu","gri, turuncu, pembe","yeşil, pembe, turuncu","pembe, gri, mavi"],"sorulan":"Colours ilkokul"},"metaforms":{"tip":"metaforms","n":3,"ipucu":[{"ogeler":"kırmızı üçgen","desen":[["","","*"],[".",".","."],["","",""]],"toplam":""},{"ogeler":"mavi üçgen","desen":[["",".",""],[".","","*"],[".","",""]],"toplam":""},{"ogeler":"sarı daire","desen":[["*","",""],["",".",""],["","","."]],"toplam":""},{"ogeler":"mavi kare","desen":[["*","",""],[".",".","."],["","",""]],"toplam":""},{"ogeler":"kırmızı daire","desen":[["*","",""],[".","",""],[".","",""]],"toplam":""},{"ogeler":"sarı kare","desen":[["","*",""],[".",".","."],["","",""]],"toplam":""},{"ogeler":"mavi daire","desen":[[".",".","*"],["","",""],["","",""]],"toplam":""},{"ogeler":"kırmızı kare","desen":[["*",".","."],["","",""],["","",""]],"toplam":""}],"soru":[[1,1],[2,0],[2,1]],"m":3,"h":[["","",""],["","",""],["","",""]],"secenek":["kırmızı kare, mavi kare, sarı üçgen","kırmızı kare, sarı kare, sarı üçgen","kırmızı üçgen, kırmızı kare, sarı üçgen","sarı kare, sarı daire, sarı üçgen"],"sorulan":"Metaforms ilkokul"}};
+
+</script>
+<script>
+// Çapraz Okuma Çözücü — arayüz (soru girişi, çizim, rapor)
+(function () {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const HARF = Motor.HARF;
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const PASTEL = ['#fde2e2', '#dcefff', '#e3f7dc', '#fff2c7', '#efe1fb', '#ffe3cc', '#d8f3f0', '#f6dcef', '#e9ecc8', '#dde3f7', '#f9e6d0', '#d9f0e4', '#f2d9d9', '#e0e0e0', '#cfe8fc', '#fbe4b4'];
+  const aralik = (a, b) => [...Array(b - a + 1)].map((_, i) => a + i);
+
+  const AYAR = {
+    sudoku: { boyut: [4, 6, 8, 9], v: 6, araclar: ['yaz', 'soru'] },
+    bolgesel: { boyut: aralik(4, 9), v: 6, araclar: ['bolge', 'yaz', 'soru'] },
+    futoshiki: { boyut: aralik(4, 7), v: 5, araclar: ['isaret', 'yaz', 'soru'] },
+    kendoku: { boyut: aralik(3, 7), v: 4, araclar: ['bolge', 'kafes', 'yaz', 'soru'] },
+    apartmanlar: { boyut: aralik(3, 7), v: 5, araclar: ['yaz', 'soru'] },
+    yildiz: { boyut: aralik(4, 10), v: 6, araclar: ['bolge', 'soru'] },
+    karalama: { boyut: aralik(3, 15), v: 5, sutun: true, araclar: ['yaz', 'soru'] },
+    islem: { boyut: [3], v: 3, araclar: ['yaz', 'soru'] },
+    amiral: { boyut: aralik(4, 10), v: 6, sutun: true, araclar: ['gemi', 'yaz', 'soru'] },
+    kakuro: { boyut: aralik(4, 10), v: 7, sutun: true, araclar: ['kakuro', 'yaz', 'soru'] },
+    carpmaca: { boyut: aralik(3, 7), v: 4, araclar: ['yaz', 'soru'] },
+    piramit: { boyut: aralik(3, 9), v: 6, araclar: ['daire'], boyutAd: 'Basamak sayısı' },
+    cit: { boyut: aralik(3, 10), v: 5, sutun: true, araclar: ['yaz'], yaz: 'Hücreye tıklayıp 0, 1, 2 ya da 3 yazın (Backspace siler). Çitin içindeki sayıların toplamı kendiliğinden hesaplanır.' },
+    patika: { boyut: aralik(3, 10), v: 6, sutun: true, araclar: ['siyah', 'satir'] },
+    abc: { boyut: aralik(3, 9), v: 6, sutun: true, araclar: ['yaz', 'yildiz'], yaz: 'Noktaya tıklayıp harfi yazın (A, B, C…). Her harf tam iki kez olmalı. Backspace siler.' },
+    pentomino: { boyut: aralik(3, 10), v: 5, sutun: true, araclar: ['siyah', 'soru'] },
+    numbers: { boyut: [3, 4], v: 3, araclar: ['soru'] },
+    colours: { boyut: [3, 4], v: 3, araclar: ['soru'] },
+    metaforms: { boyut: [3], v: 3, araclar: ['soru'] },
+  };
+  const ARAC = {
+    yaz: ['Rakam / ipucu yaz', 'Hücreye ya da kenardaki ipucuna tıklayın, klavyeden yazın. Ok tuşlarıyla gezin, silmek için Backspace.'],
+    soru: ['Sorulan hücreler (?)', 'Sorunun sorduğu hücrelere sırayla tıklayın (tekrar tıklamak kaldırır). Desen sorularında tıklama sırası önemlidir.'],
+    bolge: ['Bölge boya', 'Renk seçip hücrelerin üzerinde sürükleyin. Her bölge ayrı renk olmalı.'],
+    isaret: ['< > işareti koy', 'İki hücre arasındaki çizgiye yakın tıklayın: her tıklama boş → < → > arasında değişir. Dikeyde ∧ üstteki küçük, ∨ üstteki büyük demektir.'],
+    kafes: ['Kafes işlemi yaz', 'Bir kafese tıklayıp işlemini yazın: 6+, 2-, 12×, 2÷ ya da tek hücre için 3. (x ve * çarpma, / ve : bölme olarak da kabul edilir.)'],
+    kakuro: ['Köşegenli (ipucu) kare', 'Kareye tıklayın: beyaz kare köşegenli kare olur ve toplamı yazarsınız. Yazış: dikey\\yatay — sol alttaki (aşağı doğru) sayı, ters bölü, sağ üstteki (sağa doğru) sayı. Ör. 10\\3, yalnız dikey 7\\, yalnız yatay \\11. Boş bırakılan köşegenli kare kara kare olur; ona yeniden tıklamak beyaza çevirir.'],
+    siyah: ['Siyah kare', 'Siyah (kullanılmayan) karelere tıklayın; tekrar tıklamak beyaza çevirir. Sürükleyerek de boyayabilirsiniz.'],
+    satir: ['Ok gösterilen satır', 'Okun gösterdiği satırdaki herhangi bir kareye tıklayın; o satırın bütün kareleri soldan sağa sorulur.'],
+    yildiz: ['Yıldızlı noktalar', 'Yıldızla gösterilen noktalara tıklayın (tekrar tıklamak kaldırır).'],
+    daire: ['Daire rakamları ve oklar', 'Bir daireye tıklayıp rakamı yazın (sonraki daireye kendiliğinden geçer). Satırın solundaki alana tıklamak ok koyar/kaldırır: oklu basamakların rakamları toplanır.'],
+    gemi: ['Verilen gemi parçası / su', 'Aşağıdan parçanın biçimini seçip hücreye tıklayın; aynı hücreye aynı biçimle tekrar tıklamak siler. Kitapçıktaki gibi: daire = tek kareli gemi, kare = orta parça, yuvarlak uç = geminin ucu (gemi düz kenara doğru devam eder).'],
+  };
+
+  let P = null, arac = 'yaz', sec = null, renk = 0, boyaniyor = false, duzen = null, gemiSec = 'g', boyaRenk = true, desenSec = '*';
+  const GEMI = [['g', 'Biçimi belirsiz'], ['tek', 'Tek gemi'], ['orta', 'Orta parça'], ['yukari', 'Uç: yukarı devam'], ['asagi', 'Uç: aşağı devam'], ['sol', 'Uç: sola devam'], ['sag', 'Uç: sağa devam'], ['su', 'Su']];
+  function gemiSvg(x, y, s, sekil, renk) {
+    const p = s * 0.14, r = s / 2 - p, z = `fill="${renk || '#ef8354'}" stroke="#7a2e12" stroke-width="1.2" pointer-events="none"`;
+    if (sekil === 'su') return `<text x="${x + s / 2}" y="${y + s * 0.68}" font-size="${s * 0.5}" text-anchor="middle" fill="#3b82f6" pointer-events="none">≈</text>`;
+    if (sekil === 'tek') return `<circle cx="${x + s / 2}" cy="${y + s / 2}" r="${r}" ${z}/>`;
+    if (sekil === 'yukari') return `<path d="M${x + p},${y + p}H${x + s - p}V${y + s / 2}A${r},${r} 0 0 1 ${x + p},${y + s / 2}Z" ${z}/>`;
+    if (sekil === 'asagi') return `<path d="M${x + p},${y + s - p}H${x + s - p}V${y + s / 2}A${r},${r} 0 0 0 ${x + p},${y + s / 2}Z" ${z}/>`;
+    if (sekil === 'sol') return `<path d="M${x + p},${y + p}H${x + s / 2}A${r},${r} 0 0 1 ${x + s / 2},${y + s - p}H${x + p}Z" ${z}/>`;
+    if (sekil === 'sag') return `<path d="M${x + s - p},${y + p}H${x + s / 2}A${r},${r} 0 0 0 ${x + s / 2},${y + s - p}H${x + s - p}Z" ${z}/>`;
+    if (sekil === 'orta') return `<rect x="${x + p}" y="${y + p}" width="${s - 2 * p}" height="${s - 2 * p}" ${z}/>`;
+    return `<rect x="${x + p}" y="${y + p}" width="${s - 2 * p}" height="${s - 2 * p}" rx="${s * 0.12}" ${z}/><text x="${x + s / 2}" y="${y + s * 0.62}" font-size="${s * 0.32}" text-anchor="middle" fill="#7a2e12" pointer-events="none">G</text>`;
+  }
+
+  // ================================================================ 2. aşama türleri: yardımcı çizimler
+  const RENKKOD = { 'sarı': '#f7d917', 'kırmızı': '#d0121b', 'gri': '#a3a3a3', 'mavi': '#1ea0e6', 'yeşil': '#12923f', 'lacivert': '#2b2a7a', 'turuncu': '#f07d00', 'siyah': '#111111', 'pembe': '#e6007e', 'açık mavi': '#a6d8f5', 'koyu yeşil': '#3f8f7a', 'açık yeşil': '#a8c80f', 'koyu pembe': '#e44d6b', 'mor': '#9b1b85', 'kahverengi': '#8b5a2b', 'beyaz': '#ffffff', 'bordo': '#8b1a1a' };
+  const renkBul = (ad, k) => RENKKOD[String(ad || '').toLocaleLowerCase('tr').trim()] || ['#f4a261', '#90be6d', '#4d96ff', '#f9c74f', '#c77dff', '#f28482', '#43aa8b', '#b5838d', '#577590', '#e9c46a', '#8ecae6', '#ff99c8'][k % 12];
+  const MFR = ['#e30613', '#ffe600', '#0096e0'];
+  function sekilSvg(x, y, s, sekil, renk, bos) {
+    const p = s * 0.18, z = bos ? `fill="none" stroke="#333" stroke-width="1.6"` : `fill="${renk}" stroke="#333" stroke-width="0.8"`;
+    if (sekil === 0) return `<rect x="${x + p}" y="${y + p}" width="${s - 2 * p}" height="${s - 2 * p}" ${z} pointer-events="none"/>`;
+    if (sekil === 1) return `<circle cx="${x + s / 2}" cy="${y + s / 2}" r="${s / 2 - p}" ${z} pointer-events="none"/>`;
+    return `<polygon points="${x + s / 2},${y + p} ${x + s - p},${y + s - p} ${x + p},${y + s - p}" ${z} pointer-events="none"/>`;
+  }
+  const kalemSvg = (x, y, s, renk) => `<g pointer-events="none"><rect x="${x + s * 0.2}" y="${y + s * 0.42}" width="${s * 0.5}" height="${s * 0.16}" fill="${renk}" stroke="#333" stroke-width="0.8" transform="rotate(-35 ${x + s / 2} ${y + s / 2})"/><text x="${x + s / 2}" y="${y + s * 0.92}" font-size="${s * 0.2}" text-anchor="middle" fill="#555">kalem</text></g>`;
+  const taraliSvg = (x, y, s) => `<g pointer-events="none"><rect x="${x + 2}" y="${y + 2}" width="${s - 4}" height="${s - 4}" fill="#222"/>${[0.25, 0.5, 0.75].map((k) => `<path d="M${x + 4},${y + s * k} q${s * 0.15},-${s * 0.12} ${s * 0.3},0 t${s * 0.3},0 t${s * 0.3},0" stroke="#fff" stroke-width="${s * 0.06}" fill="none"/>`).join('')}</g>`;
+  const isaretSvg = (x, y, s, tip) => (tip === 'colours' ? `<path d="M${x + s * 0.22},${y + s * 0.52} L${x + s * 0.42},${y + s * 0.72} L${x + s * 0.8},${y + s * 0.28}" stroke="#4caf50" stroke-width="${s * 0.12}" fill="none" stroke-linecap="round" pointer-events="none"/>` : tip === 'metaforms' ? taraliSvg(x, y, s) : `<text x="${x + s / 2}" y="${y + s * 0.72}" font-size="${s * 0.62}" text-anchor="middle" fill="#4b2c91" pointer-events="none">★</text>`);
+  // desen kodunu bir kareye çiz
+  function desenKodSvg(x, y, s, kod, tip) {
+    if (!kod) return `<rect x="${x + 1}" y="${y + 1}" width="${s - 2}" height="${s - 2}" fill="#fafbfc" stroke="#e1e4e8" stroke-dasharray="3 3"/>`;
+    let o = `<rect x="${x + 1}" y="${y + 1}" width="${s - 2}" height="${s - 2}" fill="#fff" stroke="#1d232b" stroke-width="1.6"/>`;
+    if (kod === '*') o += isaretSvg(x, y, s, tip);
+    else if (kod === 'x') o += `<text x="${x + s / 2}" y="${y + s * 0.7}" font-size="${s * 0.6}" text-anchor="middle" font-weight="700" pointer-events="none">X</text>`;
+    else { const m = String(kod).match(/^([prs]):(\d+)$/); if (m) { const v = +m[2]; o += m[1] === 'p' ? sekilSvg(x, y, s, v % 3, MFR[Math.floor(v / 3)]) : m[1] === 'r' ? kalemSvg(x, y, s, MFR[v]) : sekilSvg(x, y, s, v, '', true); } }
+    return o;
+  }
+  // değer → görünüm (Colours/Metaforms)
+  function degerSvg(tip, v, x, y, s) {
+    if (tip === 'colours') { const ad = (P.renkler && P.renkler[v]) || Motor.RENK9[v]; return `<circle cx="${x + s / 2}" cy="${y + s / 2}" r="${s * 0.34}" fill="${renkBul(ad, v)}" stroke="#333" stroke-width="0.8" pointer-events="none"/>`; }
+    if (tip === 'metaforms') return sekilSvg(x, y, s, v % 3, MFR[Math.floor(v / 3)]);
+    return '';
+  }
+  // Sihirli Piramit çizimi
+  function piramitCiz(Q, g) {
+    const S = Q.satirlar || [], k = S.length, s = g.s, ox = s * 1.5, W = ox + k * s + 10, H = k * s * 0.9 + 20, o = [];
+    o.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" font-family="Segoe UI, Arial, sans-serif">`);
+    for (let r = 0; r < k; r++) {
+      const y = 10 + r * s * 0.9 + s / 2, x0 = ox + (k - 1 - r) * s / 2;
+      const okVar = (Q.ok || []).includes(r);
+      o.push(`<g data-ok="${r}" style="cursor:pointer"><rect x="2" y="${y - s * 0.35}" width="${s * 1.2}" height="${s * 0.7}" fill="${g.duzen ? '#f6f7f9' : 'transparent'}" rx="4"/>${okVar ? `<path d="M6,${y - 5}h${s * 0.7}v-6l${s * 0.35},11l-${s * 0.35},11v-6h-${s * 0.7}z" fill="#d62828"/>` : ''}</g>`);
+      for (let c = 0; c <= r; c++) {
+        const x = x0 + c * s + s / 2, t = (S[r] || [])[c] ?? '', dv = g.daire ? g.daire(r, c) : null;
+        const secili = g.duzen && sec && sec.tur === 'daire' && sec.r === r && sec.c === c;
+        o.push(`<circle data-d="${r}|${c}" cx="${x}" cy="${y}" r="${s * 0.45}" fill="${secili ? '#b9d3ff' : dv && dv.zemin ? dv.zemin : '#fff'}" stroke="#1d232b" stroke-width="1.6" style="cursor:pointer"/>`);
+        o.push(`<text x="${x}" y="${y + s * 0.17}" font-size="${s * 0.48}" text-anchor="middle" fill="${dv && dv.renk ? dv.renk : '#111'}" pointer-events="none">${esc(t)}</text>`);
+      }
+    }
+    o.push('</svg>');
+    return o.join('');
+  }
+  // kenar/parça katmanı (Çit, Patika, ABC, Pentomino)
+  function katman(Mo, d, yaz, vurgu, yeni) {
+    const tip = P.tip, al = (e) => (yaz[e] ? Motor.tekDeg(d[e]) : -1), tam = yaz.every(Boolean);
+    const v = tam ? d.map(Motor.tekDeg) : null;
+    return (L) => {
+      const s = L.s, o = [];
+      const renk = (e, temel) => (yeni && yeni.has(e) ? '#16a34a' : vurgu && vurgu.has(e) ? '#2563eb' : temel);
+      if (tip === 'cit') {
+        const K = Mo.kenar, H = (K.n + 1) * K.m;
+        for (let e = 0; e < Mo.N; e++) {
+          let x1, y1, x2, y2;
+          if (e < H) { const r = Math.floor(e / K.m), c = e % K.m; x1 = L.hx(c); y1 = L.hy(r); x2 = L.hx(c + 1); y2 = y1; }
+          else { const f = e - H, r = Math.floor(f / (K.m + 1)), c = f % (K.m + 1); x1 = L.hx(c); y1 = L.hy(r); x2 = x1; y2 = L.hy(r + 1); }
+          const a = al(e);
+          if (a === 1) o.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${renk(e, '#c62f2f')}" stroke-width="${s * 0.11}" stroke-linecap="round"/>`);
+          else if (a === 0 && !tam) o.push(`<text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 + s * 0.08}" font-size="${s * 0.22}" text-anchor="middle" fill="${renk(e, '#c3c8cf')}">×</text>`);
+          else if (vurgu && vurgu.has(e)) o.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#93c5fd" stroke-width="${s * 0.08}" stroke-dasharray="4 3"/>`);
+        }
+        for (let r = 0; r <= K.n; r++) for (let c = 0; c <= K.m; c++) o.push(`<circle cx="${L.hx(c)}" cy="${L.hy(r)}" r="${s * 0.05}" fill="#1d232b"/>`);
+      } else if (tip === 'patika' || tip === 'abc') {
+        const K = Mo.kenar, mer = (i) => [L.hx(i % K.m) + s / 2, L.hy(Math.floor(i / K.m)) + s / 2];
+        const HH = tam && tip === 'abc' ? Mo.harfHarita(v) : null;
+        const HR = { A: '#d62828', B: '#2b59c3', C: '#e9a800', D: '#7b2cbf', E: '#2a9d8f', F: '#f77f00', G: '#6a994e', H: '#bc4749' };
+        K.kenarlar.forEach(([a, b], e) => {
+          const x = al(e), [x1, y1] = mer(a), [x2, y2] = mer(b);
+          if (x === 1) o.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${renk(e, HH ? HR[HH[a]] || '#333' : '#1d232b')}" stroke-width="${s * 0.13}" stroke-linecap="round"/>`);
+          else if (x === 0 && !tam && vurgu && vurgu.has(e)) o.push(`<text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 + s * 0.08}" font-size="${s * 0.24}" text-anchor="middle" fill="#2563eb">×</text>`);
+          else if (x === -1 && vurgu && vurgu.has(e)) o.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#93c5fd" stroke-width="${s * 0.08}" stroke-dasharray="4 3"/>`);
+        });
+      }
+      if (tip === "abc") {
+        const K = Mo.kenar, soruS = new Set((P.soru || []).map(([r, c]) => r * K.m + c));
+        for (let i = 0; i < K.n * K.m; i++) {
+          const x = L.hx(i % K.m) + s / 2, y = L.hy(Math.floor(i / K.m)) + s / 2, t = ((P.h || [])[Math.floor(i / K.m)] || [])[i % K.m];
+          if (t) o.push(`<circle cx="${x}" cy="${y}" r="${s * 0.3}" fill="#fff" stroke="#1d232b" stroke-width="1.5"/><text x="${x}" y="${y + s * 0.13}" font-size="${s * 0.38}" font-weight="700" text-anchor="middle">${esc(t)}</text>`);
+          else if (soruS.has(i)) o.push(`<text x="${x}" y="${y + s * 0.16}" font-size="${s * 0.5}" text-anchor="middle" fill="#e9a800" stroke="#7a5a00" stroke-width="0.6">★</text>`);
+          else o.push(`<circle cx="${x}" cy="${y}" r="${s * 0.07}" fill="#1d232b"/>`);
+        }
+      }
+      return o.join("");
+    };
+  }
+
+  // ---------------------------------------------------------------- bulmaca nesnesi
+  const bos = (n, m, v) => [...Array(n)].map(() => Array(m).fill(v));
+  function yeniP(tip, n, m) {
+    m = AYAR[tip].sutun ? m || n : n;
+    const Q = { tip, n, m, h: bos(n, m, ''), soru: [], secenek: ['', '', '', ''] };
+    if (['bolgesel', 'kendoku', 'yildiz'].includes(tip)) Q.bolge = bos(n, m, -1);
+    if (tip === 'kendoku') Q.etiket = {};
+    if (tip === 'futoshiki') Q.esit = [];
+    if (tip === 'apartmanlar') { Q.sol = Array(n).fill(''); Q.sag = Array(n).fill(''); Q.ust = Array(n).fill(''); Q.alt = Array(n).fill(''); }
+    if (tip === 'karalama') { Q.sol = Array(n).fill(''); Q.ust = Array(m).fill(''); }
+    if (tip === 'islem') Q.islem = { so: [['+', '+'], ['+', '+'], ['+', '+']], uo: [['+', '+'], ['+', '+'], ['+', '+']], sat: ['', '', ''], sut: ['', '', ''] };
+    if (tip === 'amiral') { Q.sag = Array(n).fill(''); Q.ust = Array(m).fill(''); Q.filo = ''; Q.gemiSabit = []; Q.su = []; }
+    if (tip === 'yildiz') Q.yildiz = 1;
+    if (tip === 'kakuro') Q.kk = bos(n, m, null);
+    if (tip === 'carpmaca') { Q.sol = Array(n).fill(''); Q.ust = Array(n).fill(''); Q.aralik = '1-' + 2 * n; Q.tekrar = false; }
+    if (tip === 'piramit') { Q.satirlar = [...Array(n)].map((_, r) => Array(r + 1).fill('')); Q.ok = []; }
+    if (tip === 'patika' || tip === 'pentomino') Q.siyah = bos(n, m, false);
+    if (tip === 'pentomino') { Q.parcalar = [{ harf: 'F', ad: '' }]; Q.ayna = true; }
+    if (['numbers', 'colours', 'metaforms'].includes(tip)) { Q.ipucu = []; if (tip === 'colours') Q.renkler = n === 3 ? Motor.RENK9.slice() : Array(n * n).fill(''); }
+    return Q;
+  }
+  const kaydetYerel = () => { try { localStorage.setItem('capraz_cozucu_son', JSON.stringify(P)); } catch (e) { /* yok */ } };
+
+  // ---------------------------------------------------------------- yerleşim
+  function yerlesim(Q, s) {
+    const L = { s, ox: 18, oy: 18, sag: 0, alt: 0 };
+    const t = Q.tip;
+    if (t === 'apartmanlar') { L.ox += s * 0.8; L.oy += s * 0.8; L.sag = s * 0.8; L.alt = s * 0.8; }
+    if (t === 'karalama') {
+      const enSol = Math.max(2, ...Q.sol.map((x) => String(x || '').length));
+      const enUst = Math.max(1, ...Q.ust.map((x) => String(x || '').trim().split(/\s+/).filter(Boolean).length));
+      L.ox += enSol * s * 0.32 + 10; L.oy += enUst * s * 0.42 + 8;
+    }
+    if (t === 'amiral' || t === 'carpmaca') { L.ox += s * 0.8; L.oy += s * 0.8; }
+    if (t === 'islem') { L.g = s * 0.75; L.sag = s * 1.9; L.alt = s * 1.4; }
+    const adim = t === 'islem' ? s + L.g : s;
+    L.hx = (c) => L.ox + c * adim;
+    L.hy = (r) => L.oy + r * adim;
+    const genis = t === 'islem' ? 3 * s + 2 * L.g : Q.m * s, yuk = t === 'islem' ? 3 * s + 2 * L.g : Q.n * s;
+    L.W = L.ox + genis + L.sag + 8; L.H = L.oy + yuk + L.alt + 8;
+    return L;
+  }
+
+  // ---------------------------------------------------------------- çizim
+  // g: { s, duzen, deger(i)->{t,cls}|null, aday(i)->mask|null, vurgu, yeni, fark: Set, bolgeRenk: bool }
+  function ciz(Q, g) {
+    if (Q.tip === 'piramit') return piramitCiz(Q, g);
+    const s = g.s, L = yerlesim(Q, s), n = Q.n, m = Q.m, o = [];
+    const fs = (k) => (s * k).toFixed(1);
+    o.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${L.W}" height="${L.H}" viewBox="0 0 ${L.W} ${L.H}" font-family="Segoe UI, Arial, sans-serif">`);
+    // koordinat harfleri
+    for (let c = 0; c < m; c++) o.push(`<text x="${L.hx(c) + s / 2}" y="11" font-size="10" fill="#9aa1ab" text-anchor="middle">${HARF[c]}</text>`);
+    for (let r = 0; r < n; r++) o.push(`<text x="7" y="${L.hy(r) + s / 2 + 4}" font-size="10" fill="#9aa1ab" text-anchor="middle">${r + 1}</text>`);
+    const soruSira = new Map((Q.soru || []).map(([r, c], i) => [r * m + c, i]));
+    const B = Q.bolge || (Q.tip === 'sudoku' ? Motor.kutuBolge(n, Q.kutu) : null);
+    for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) {
+      const i = r * m + c, x = L.hx(c), y = L.hy(r);
+      let dolgu = '#fff';
+      if (B && B[r] && B[r][c] >= 0 && (g.duzen ? Q.tip !== 'sudoku' : ['bolgesel', 'yildiz'].includes(Q.tip))) dolgu = PASTEL[B[r][c] % PASTEL.length];
+      if (soruSira.has(i)) dolgu = '#fff3b0';
+      if (g.fark && g.fark.has(i)) dolgu = '#ffd2d2';
+      if (g.vurgu && g.vurgu.has(i)) dolgu = '#d6e6ff';
+      if (g.yeni && g.yeni.has(i)) dolgu = '#c7f0d3';
+      const dv = g.deger ? g.deger(i) : null;
+      if (dv && dv.zemin) dolgu = dv.zemin;
+      if (g.duzen && sec && sec.tur === 'hucre' && sec.r === r && sec.c === c) dolgu = '#b9d3ff';
+      if (g.duzen && sec && sec.tur === 'kafes' && B && B[r][c] === sec.id) dolgu = '#cfe0ff';
+      const kk = Q.tip === 'kakuro' && Q.kk && Q.kk[r] && Q.kk[r][c];
+      if (kk) dolgu = String(kk.a || '') + String(kk.s || '') ? '#d6e9d2' : '#8f959e';
+      if (Q.siyah && Q.siyah[r] && Q.siyah[r][c]) dolgu = '#111';
+      o.push(`<rect data-i="${i}" x="${x}" y="${y}" width="${s}" height="${s}" fill="${dolgu}" stroke="${Q.tip === 'cit' || Q.tip === 'abc' ? '#eef0f3' : Q.tip === 'kakuro' ? '#1d232b' : '#b8bec7'}" stroke-width="1"/>`);
+      if (kk && String(kk.a || '') + String(kk.s || '')) {
+        o.push(`<line x1="${x}" y1="${y}" x2="${x + s}" y2="${y + s}" stroke="#1d232b" stroke-width="1.2" pointer-events="none"/>`);
+        if (kk.s) o.push(`<text x="${x + s - 3}" y="${y + s * 0.36}" font-size="${fs(0.3)}" text-anchor="end" font-weight="700" pointer-events="none">${esc(kk.s)}</text>`);
+        if (kk.a) o.push(`<text x="${x + 3}" y="${y + s - 4}" font-size="${fs(0.3)}" font-weight="700" pointer-events="none">${esc(kk.a)}</text>`);
+      }
+      if (dv && dv.svg) o.push(dv.svg(x, y, s));
+      if (dv && dv.t !== '') o.push(`<text x="${x + s / 2}" y="${y + s / 2 + s * 0.2}" font-size="${fs(dv.k || 0.55)}" text-anchor="middle" fill="${dv.renk || '#111'}" font-weight="${dv.kalin ? 700 : 400}" pointer-events="none">${esc(dv.t)}</text>`);
+      else if (g.aday) {
+        const mk = g.aday(i);
+        if (mk) {
+          const V = Motor.degs(mk);
+          if (P.tip === 'carpmaca' || P.tip === 'colours' || P.tip === 'metaforms') { o.push(`<text x="${x + s / 2}" y="${y + s * 0.6}" font-size="${fs(0.2)}" text-anchor="middle" fill="#7c8592" pointer-events="none">${P.tip === 'carpmaca' ? V.map((v) => v || '·').join(' ') : V.length + ' aday'}</text>`); continue; }
+          const ustD = P.tip === 'numbers' ? P.n * P.n : 9, kk = P.tip === 'numbers' ? Math.ceil(Math.sqrt(ustD)) : P.n <= 4 && P.tip !== 'islem' && P.tip !== 'kakuro' ? 2 : 3;
+          for (const v of V) { const a = (v - 1) % kk, b = Math.floor((v - 1) / kk); o.push(`<text x="${x + (a + 0.5) * s / kk}" y="${y + (b + 0.5) * s / kk + s * 0.09}" font-size="${fs(0.75 / kk)}" text-anchor="middle" fill="#7c8592" pointer-events="none">${v}</text>`); }
+        }
+      }
+      if (soruSira.has(i) && g.duzen) o.push(`<text x="${x + s - 3}" y="${y + s * 0.28}" font-size="${fs(0.24)}" text-anchor="end" fill="#a16207" font-weight="700" pointer-events="none">?${(Q.soru.length > 1 ? soruSira.get(i) + 1 : '')}</text>`);
+    }
+    // kalın bölge çizgileri
+    if (B) {
+      for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) {
+        const x = L.hx(c), y = L.hy(r), id = B[r][c];
+        if (c + 1 < m && B[r][c + 1] !== id) o.push(`<line x1="${x + s}" y1="${y}" x2="${x + s}" y2="${y + s}" stroke="#1d232b" stroke-width="3" pointer-events="none"/>`);
+        if (r + 1 < n && B[r + 1][c] !== id) o.push(`<line x1="${x}" y1="${y + s}" x2="${x + s}" y2="${y + s}" stroke="#1d232b" stroke-width="3" pointer-events="none"/>`);
+      }
+    }
+    if (Q.tip !== 'islem' && Q.tip !== 'cit' && Q.tip !== 'abc') o.push(`<rect x="${L.ox}" y="${L.oy}" width="${m * s}" height="${n * s}" fill="none" stroke="#1d232b" stroke-width="3" pointer-events="none"/>`);
+    else if (Q.tip === 'islem') for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o.push(`<rect x="${L.hx(c)}" y="${L.hy(r)}" width="${s}" height="${s}" fill="none" stroke="#1d232b" stroke-width="2" pointer-events="none"/>`);
+    // kendoku etiketleri
+    if (Q.tip === 'kendoku' && B) {
+      const ilk = {};
+      for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) { const id = B[r][c]; if (id >= 0 && !(id in ilk)) ilk[id] = [r, c]; }
+      for (const id in ilk) { const e = (Q.etiket || {})[id]; if (e == null || e === '') continue; const [r, c] = ilk[id]; o.push(`<text x="${L.hx(c) + 3}" y="${L.hy(r) + s * 0.26}" font-size="${fs(0.24)}" font-weight="700" fill="#1d232b" pointer-events="none">${esc(e)}</text>`); }
+    }
+    // amiral verilen parçaları
+    if (Q.tip === 'amiral') {
+      for (const [r, c, sk] of Q.gemiSabit || []) o.push(gemiSvg(L.hx(c), L.hy(r), s, sk || 'g'));
+      if (g.duzen) for (const [r, c] of Q.su || []) o.push(gemiSvg(L.hx(c), L.hy(r), s, 'su'));
+    }
+    // futoshiki işaretleri
+    for (const e of Q.esit || []) {
+      const x = L.hx(e.c), y = L.hy(e.r);
+      const yatay = e.yon === 's', kucukOnce = e.b === '<' || e.b === '^';
+      const cx = yatay ? x + s : x + s / 2, cy = yatay ? y + s / 2 : y + s;
+      const t = yatay ? (kucukOnce ? '<' : '>') : (kucukOnce ? '∧' : '∨');
+      o.push(`<circle cx="${cx}" cy="${cy}" r="${s * 0.17}" fill="#fff" pointer-events="none"/><text x="${cx}" y="${cy + s * 0.11}" font-size="${fs(0.34)}" font-weight="700" text-anchor="middle" fill="#c62f2f" pointer-events="none">${t}</text>`);
+    }
+    // kenar ipuçları
+    const kenar = (yer, i, x, y, w, h, t, k) => {
+      const secili = g.duzen && sec && sec.tur === 'kenar' && sec.yer === yer && sec.i === i;
+      o.push(`<rect data-k="${yer}|${i}" x="${x}" y="${y}" width="${w}" height="${h}" fill="${secili ? '#b9d3ff' : g.duzen ? '#f6f7f9' : 'transparent'}" stroke="${g.duzen ? '#e2e5ea' : 'none'}" rx="3"/>`);
+      if (t !== '' && t != null) o.push(`<text x="${x + w / 2}" y="${y + h / 2 + s * (k || 0.15)}" font-size="${fs(k ? k * 2.2 : 0.42)}" text-anchor="middle" font-weight="600" fill="#1f3b6e" pointer-events="none">${esc(t)}</text>`);
+    };
+    if (Q.tip === 'apartmanlar') {
+      const d = s * 0.75;
+      for (let r = 0; r < n; r++) { kenar('sol', r, L.ox - d - 2, L.hy(r) + 2, d, s - 4, Q.sol[r]); kenar('sag', r, L.ox + m * s + 2, L.hy(r) + 2, d, s - 4, Q.sag[r]); }
+      for (let c = 0; c < m; c++) { kenar('ust', c, L.hx(c) + 2, L.oy - d - 2, s - 4, d, Q.ust[c]); kenar('alt', c, L.hx(c) + 2, L.oy + n * s + 2, s - 4, d, Q.alt[c]); }
+    }
+    if (Q.tip === 'cit' && g.duzen) for (let r = 0; r <= n; r++) for (let c = 0; c <= m; c++) o.push(`<circle cx="${L.hx(c)}" cy="${L.hy(r)}" r="${s * 0.05}" fill="#1d232b" pointer-events="none"/>`);
+    if (Q.tip === 'carpmaca') {
+      const d = s * 0.75;
+      for (let r = 0; r < n; r++) kenar('sol', r, L.ox - d - 2, L.hy(r) + 2, d, s - 4, Q.sol[r]);
+      for (let c = 0; c < m; c++) kenar('ust', c, L.hx(c) + 2, L.oy - d - 2, s - 4, d, Q.ust[c]);
+      o.push(`<text x="${L.ox - d / 2 - 2}" y="${L.oy - d / 2 + 2}" font-size="${fs(0.26)}" text-anchor="middle" fill="#555" pointer-events="none">${esc(Q.aralik || '')}</text>`);
+    }
+    if (Q.tip === 'amiral') {
+      const d = s * 0.75;
+      for (let r = 0; r < n; r++) kenar('sag', r, L.ox - d - 2, L.hy(r) + 2, d, s - 4, Q.sag[r]);
+      for (let c = 0; c < m; c++) kenar('ust', c, L.hx(c) + 2, L.oy - d - 2, s - 4, d, Q.ust[c]);
+    }
+    if (Q.tip === 'karalama') {
+      const w = L.ox - 22;
+      for (let r = 0; r < n; r++) {
+        const secili = g.duzen && sec && sec.tur === 'kenar' && sec.yer === 'sol' && sec.i === r;
+        o.push(`<rect data-k="sol|${r}" x="20" y="${L.hy(r) + 2}" width="${w - 2}" height="${s - 4}" fill="${secili ? '#b9d3ff' : g.duzen ? '#f6f7f9' : 'transparent'}" rx="3"/>`);
+        o.push(`<text x="${L.ox - 6}" y="${L.hy(r) + s / 2 + s * 0.13}" font-size="${fs(0.36)}" text-anchor="end" font-weight="600" fill="#1f3b6e" pointer-events="none">${esc(String(Q.sol[r] || '').trim().split(/\s+/).join(' '))}</text>`);
+      }
+      const h = L.oy - 20;
+      for (let c = 0; c < m; c++) {
+        const secili = g.duzen && sec && sec.tur === 'kenar' && sec.yer === 'ust' && sec.i === c;
+        o.push(`<rect data-k="ust|${c}" x="${L.hx(c) + 2}" y="18" width="${s - 4}" height="${h - 2}" fill="${secili ? '#b9d3ff' : g.duzen ? '#f6f7f9' : 'transparent'}" rx="3"/>`);
+        const parca = String(Q.ust[c] || '').trim().split(/\s+/).filter(Boolean);
+        parca.forEach((p, k) => o.push(`<text x="${L.hx(c) + s / 2}" y="${L.oy - 6 - (parca.length - 1 - k) * s * 0.42}" font-size="${fs(0.36)}" text-anchor="middle" font-weight="600" fill="#1f3b6e" pointer-events="none">${esc(p)}</text>`));
+      }
+    }
+    if (Q.tip === 'islem') {
+      const I = Q.islem, G = L.g;
+      const op = (yer, r, k, x, y) => o.push(`<g data-op="${yer}|${r}|${k}" style="cursor:pointer"><rect x="${x - G / 2 + 2}" y="${y - G / 2 + 2}" width="${G - 4}" height="${G - 4}" rx="4" fill="${g.duzen ? '#f6f7f9' : 'transparent'}"/><text x="${x}" y="${y + s * 0.13}" font-size="${fs(0.4)}" text-anchor="middle" font-weight="700" fill="#c62f2f" pointer-events="none">${esc(I[yer][r][k])}</text></g>`);
+      for (let r = 0; r < 3; r++) for (let k = 0; k < 2; k++) op('so', r, k, L.hx(k) + s + G / 2, L.hy(r) + s / 2);
+      for (let c = 0; c < 3; c++) for (let k = 0; k < 2; k++) op('uo', c, k, L.hx(c) + s / 2, L.hy(k) + s + G / 2);
+      for (let r = 0; r < 3; r++) { o.push(`<text x="${L.hx(2) + s + G / 2}" y="${L.hy(r) + s / 2 + s * 0.13}" font-size="${fs(0.4)}" text-anchor="middle" pointer-events="none">=</text>`); kenar('sat', r, L.hx(2) + s + G, L.hy(r) + 4, s * 1.05, s - 8, I.sat[r]); }
+      for (let c = 0; c < 3; c++) { o.push(`<text x="${L.hx(c) + s / 2}" y="${L.hy(2) + s + G / 2 + s * 0.13}" font-size="${fs(0.4)}" text-anchor="middle" pointer-events="none">=</text>`); kenar('sut', c, L.hx(c) + 4, L.hy(2) + s + G, s - 8, s * 0.75, I.sut[c]); }
+    }
+    if (g.ust) o.push(g.ust(L));
+    if (Q.tip === 'abc' && g.duzen) for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) if (!((Q.h[r] || [])[c])) o.push(`<circle cx="${L.hx(c) + s / 2}" cy="${L.hy(r) + s / 2}" r="${s * 0.07}" fill="#1d232b" pointer-events="none"/>`);
+    o.push('</svg>');
+    return o.join('');
+  }
+
+  // düzenleme görünümü: verilenler
+  function duzenDeger(i) {
+    const r = Math.floor(i / P.m), c = i % P.m;
+    if (P.tip === 'amiral') {
+      if ((P.su || []).some(([a, b]) => a === r && b === c)) return { t: '', zemin: '#dbeafe' };
+      return null;
+    }
+    if (['patika', 'pentomino', 'numbers', 'colours', 'metaforms'].includes(P.tip)) return null;
+    const v = P.h[r] && P.h[r][c];
+    return v ? { t: v, kalin: true } : null;
+  }
+
+  // durum görünümü (çözüm/adım)
+  function durumGorunum(Mo, d, yaz, vurgu, yeni) {
+    const tip = P.tip;
+    if (tip === 'piramit') return { daire: (r, c) => { const m = d[r]; if (!(m & (1 << c))) return { renk: '#d0d4da' }; return yaz[r] ? { zemin: vurgu && vurgu.has(r) ? '#93c5fd' : '#8ecae6', renk: '#111' } : null; } };
+    if (Mo.kenar) {
+      const tam = yaz.every(Boolean), ic = tam && tip === 'cit' ? Mo.icDis(d.map(Motor.tekDeg)) : null, v = tam ? d.map(Motor.tekDeg) : null;
+      return {
+        deger: (i) => {
+          const r = Math.floor(i / P.m), c = i % P.m;
+          if (tip === 'cit') { const t = (P.h[r] || [])[c]; return { t: t || '', kalin: true, zemin: ic && ic[i] ? '#e7f6ec' : undefined }; }
+          if (tip === 'patika' && v && P.soru.some(([a, b]) => a === r && b === c)) return { t: '', zemin: P.siyah[r][c] ? '#111' : '#fff3b0' };
+          return null;
+        },
+        ust: katman(Mo, d, yaz, vurgu, yeni),
+      };
+    }
+    if (Mo.pento) {
+      const K = Mo.pento, H = new Array(K.n * K.m).fill(-1);
+      d.forEach((x, j) => { if (yaz[j] && x === 2) K.yer[j].h.forEach((i) => { H[i] = K.yer[j].k; }); });
+      return { deger: (i) => { const k = H[i]; if (k < 0) return null; const p = K.parca[k], z = renkBul(p.ad, k); return { t: p.harf || String(k + 1), zemin: z, renk: ['#111111', '#2b2a7a', '#9b1b85', '#d0121b', '#3f8f7a', '#12923f'].includes(z) ? '#fff' : '#111', k: 0.4 }; } };
+    }
+    return {
+      deger: (i) => {
+        if (!yaz[i]) return null;
+        const v = Motor.tekDeg(d[i]), ver = Mo.verilen && Mo.verilen[i];
+        if (tip === 'yildiz') return v ? { t: '★', renk: '#b45309', k: 0.62 } : { t: '·', renk: '#c3c8cf' };
+        if (tip === 'karalama') return v ? { t: '', zemin: '#1f2937' } : { t: '×', renk: '#d1d5db', k: 0.35 };
+        if (tip === 'amiral') return v ? { t: '', zemin: ver ? '#fff' : '#4b5563' } : { t: '≈', renk: '#60a5fa', zemin: '#eff6ff', k: 0.45 };
+        if (Mo.aktif && !Mo.aktif[i]) return null;
+        if (tip === 'carpmaca' && !v) return { t: '·', renk: '#c3c8cf' };
+        if (tip === 'colours' || tip === 'metaforms') return { t: '', svg: (x, y, s) => degerSvg(tip, v, x, y, s) };
+        return { t: String(v), kalin: !!ver, renk: ver ? '#111' : '#1f5fbf' };
+      },
+      aday: (i) => (Mo.ikili || yaz[i] || (Mo.aktif && !Mo.aktif[i]) ? null : d[i]),
+    };
+  }
+
+  // ---------------------------------------------------------------- düzenleyici
+  function cizDuzen() {
+    const s = P.n > 10 || P.m > 10 ? 32 : P.n > 7 ? 40 : 50;
+    duzen = yerlesim(P, s);
+    $('#tahta').innerHTML = ciz(P, { s, duzen: true, deger: duzenDeger });
+    let b = '';
+    if (sec && sec.tur === 'hucre') b = `Seçili hücre: <b>${HARF[sec.c]}${sec.r + 1}</b> — klavyeden rakam yazın.`;
+    $('#secBilgi').innerHTML = b || '&nbsp;';
+    kaydetYerel();
+  }
+  function girdiAc(etiket, deger, yaz) {
+    $('#girdiKutu').classList.remove('gizle');
+    $('#girdiEt').textContent = etiket;
+    const g = $('#girdi');
+    g.value = deger == null ? '' : deger;
+    g.oninput = () => { yaz(g.value); cizDuzen(); };
+    setTimeout(() => { g.focus(); g.select(); }, 0);
+  }
+  function girdiKapat() { $('#girdiKutu').classList.add('gizle'); }
+  function kenarSec(yer, i) {
+    sec = { tur: 'kenar', yer, i };
+    const ad = { sol: `${i + 1}. satır solu`, sag: `${i + 1}. satır sağı`, ust: `${HARF[i]} sütunu üstü`, alt: `${HARF[i]} sütunu altı`, sat: `${i + 1}. satır sonucu`, sut: `${HARF[i]} sütunu sonucu` }[yer];
+    const dizi = yer === 'sat' || yer === 'sut' ? P.islem[yer] : P[yer];
+    const et = P.tip === 'karalama' ? `${yer === 'sol' ? (i + 1) + '. satır' : HARF[i] + ' sütunu'} (örn. 2 1)` : ad;
+    girdiAc(et, dizi[i], (v) => { dizi[i] = v.trim(); });
+    cizDuzen();
+  }
+  function svgNokta(e) {
+    const svg = $('#tahta svg'), p = svg.createSVGPoint();
+    p.x = e.clientX; p.y = e.clientY;
+    return p.matrixTransform(svg.getScreenCTM().inverse());
+  }
+  function hucreTik(i, e) {
+    const r = Math.floor(i / P.m), c = i % P.m;
+    if (arac === 'soru') {
+      const k = P.soru.findIndex(([a, b]) => a === r && b === c);
+      if (k >= 0) P.soru.splice(k, 1); else P.soru.push([r, c]);
+    } else if (arac === 'yildiz') {
+      const k = P.soru.findIndex(([a, b]) => a === r && b === c);
+      if (k >= 0) P.soru.splice(k, 1); else P.soru.push([r, c]);
+    } else if (arac === 'satir') {
+      P.soru = P.soru.length && P.soru[0][0] === r ? [] : [...Array(P.m)].map((_, x) => [r, x]);
+    } else if (arac === 'siyah') { boyaRenk = !P.siyah[r][c]; P.siyah[r][c] = boyaRenk; boyaniyor = true; }
+    else if (arac === 'kakuro') {
+      const k = P.kk[r][c];
+      if (!k) { P.kk[r][c] = { a: '', s: '' }; P.h[r][c] = ''; kakuroAc(r, c); }
+      else if (!(String(k.a || '') + String(k.s || ''))) { P.kk[r][c] = null; girdiKapat(); }
+      else kakuroAc(r, c);
+    } else if (arac === 'bolge') { P.bolge[r][c] = renk; boyaniyor = true; }
+    else if (arac === 'kafes') {
+      const id = P.bolge[r][c];
+      if (id < 0) { $('#secBilgi').textContent = 'Önce bu hücreyi bir kafese boyayın.'; return; }
+      sec = { tur: 'kafes', id };
+      girdiAc(`Kafes işlemi`, P.etiket[id], (v) => { P.etiket[id] = v.trim(); });
+    } else if (arac === 'gemi') {
+      const g = P.gemiSabit.findIndex(([a, b]) => a === r && b === c), w = P.su.findIndex(([a, b]) => a === r && b === c);
+      const ayni = gemiSec === 'su' ? w >= 0 : g >= 0 && (P.gemiSabit[g][2] || 'g') === gemiSec;
+      if (g >= 0) P.gemiSabit.splice(g, 1);
+      if (w >= 0) P.su.splice(w, 1);
+      if (!ayni) { if (gemiSec === 'su') P.su.push([r, c]); else P.gemiSabit.push(gemiSec === 'g' ? [r, c] : [r, c, gemiSec]); }
+    } else if (arac === 'isaret') {
+      const p = svgNokta(e), x = p.x - duzen.hx(c), y = p.y - duzen.hy(r), s = duzen.s;
+      const uz = [[s - x, r, c, 's'], [s - y, r, c, 'a'], [x, r, c - 1, 's'], [y, r - 1, c, 'a']].filter(([, rr, cc, yon]) => rr >= 0 && cc >= 0 && (yon === 's' ? cc + 1 < P.m : rr + 1 < P.n)).sort((a, b) => a[0] - b[0]);
+      if (!uz.length) return;
+      const [, rr, cc, yon] = uz[0];
+      const k = P.esit.findIndex((q) => q.r === rr && q.c === cc && q.yon === yon);
+      if (k < 0) P.esit.push({ r: rr, c: cc, yon, b: '<' });
+      else if (P.esit[k].b === '<' || P.esit[k].b === '^') P.esit[k].b = '>';
+      else P.esit.splice(k, 1);
+    } else if (arac === 'yaz') {
+      if (['yildiz', 'karalama', 'amiral'].includes(P.tip)) return;
+      if (P.tip === 'kakuro' && P.kk[r][c]) return;
+      sec = { tur: 'hucre', r, c };
+      girdiKapat();
+      document.activeElement && document.activeElement.blur();
+    }
+    cizDuzen();
+  }
+  function kakuroAc(r, c) {
+    sec = { tur: 'kk', r, c };
+    const k = P.kk[r][c];
+    girdiAc(`${HARF[c]}${r + 1}: dikey\\yatay`, `${k.a || ''}\\${k.s || ''}`.replace(/^\\$/, ''), (v) => { const [a, b] = v.split(/[\\/|]/); P.kk[r][c] = { a: (a || '').trim(), s: (b || '').trim() }; });
+  }
+  function tahtaOlaylari() {
+    const t = $('#tahta');
+    t.addEventListener('mousedown', (e) => {
+      const el = e.target.closest('[data-i],[data-k],[data-op],[data-ok],[data-d]');
+      if (!el) return;
+      e.preventDefault();
+      if (el.dataset.ok != null) { const r = +el.dataset.ok, k = P.ok.indexOf(r); if (k >= 0) P.ok.splice(k, 1); else P.ok.push(r); P.ok.sort((a, b) => a - b); cizDuzen(); return; }
+      if (el.dataset.d) { const [r, c] = el.dataset.d.split('|').map(Number); sec = { tur: 'daire', r, c }; girdiKapat(); document.activeElement && document.activeElement.blur(); cizDuzen(); return; }
+      if (el.dataset.op) {
+        const [yer, r, k] = el.dataset.op.split('|'), L = ['+', '-', '×', '÷'], a = P.islem[yer][+r];
+        a[+k] = L[(L.indexOf(a[+k]) + 1) % 4];
+        cizDuzen(); return;
+      }
+      if (el.dataset.k) { const [yer, i] = el.dataset.k.split('|'); kenarSec(yer, +i); return; }
+      hucreTik(+el.dataset.i, e);
+    });
+    t.addEventListener('mouseover', (e) => {
+      if (!boyaniyor || (arac !== 'bolge' && arac !== 'siyah')) return;
+      const el = e.target.closest('[data-i]');
+      if (!el) return;
+      const i = +el.dataset.i;
+      if (arac === 'siyah') { P.siyah[Math.floor(i / P.m)][i % P.m] = boyaRenk; cizDuzen(); return; }
+      P.bolge[Math.floor(i / P.m)][i % P.m] = renk;
+      cizDuzen();
+    });
+    document.addEventListener('mouseup', () => { boyaniyor = false; });
+    document.addEventListener('keydown', (e) => {
+      if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) {
+        if (e.key === 'Enter' && sec && sec.tur === 'kenar') {
+          const uzun = sec.yer === 'sat' || sec.yer === 'sut' ? 3 : (sec.yer === 'sol' || sec.yer === 'sag' ? P.n : P.m);
+          if (sec.i + 1 < uzun) kenarSec(sec.yer, sec.i + 1);
+        }
+        return;
+      }
+      if (sec && sec.tur === 'daire') {
+        const { r, c } = sec;
+        if (/^[0-9]$/.test(e.key)) { P.satirlar[r][c] = e.key; if (c < r) sec.c++; else if (r + 1 < P.satirlar.length) { sec.r++; sec.c = 0; } }
+        else if (e.key === 'Backspace' || e.key === 'Delete') P.satirlar[r][c] = '';
+        else return;
+        e.preventDefault(); cizDuzen(); return;
+      }
+      if (!sec || sec.tur !== 'hucre') return;
+      const { r, c } = sec;
+      const ust = P.tip === 'islem' || P.tip === 'kakuro' ? 9 : P.tip === 'cit' ? 3 : P.tip === 'carpmaca' ? 9 : P.n, alt = P.tip === 'cit' ? 0 : 1;
+      if (P.tip === 'abc' && /^[a-zA-Z]$/.test(e.key)) { P.h[r][c] = e.key.toUpperCase(); if (c + 1 < P.m) sec.c++; else if (r + 1 < P.n) { sec.r++; sec.c = 0; } }
+      else if (/^[0-9]$/.test(e.key) && P.tip !== 'abc') {
+        const v = +e.key;
+        P.h[r][c] = v >= alt && v <= ust ? String(v) : '';
+        if (c + 1 < P.m) sec.c++; else if (r + 1 < P.n) { sec.r++; sec.c = 0; }
+      } else if (e.key === 'Backspace' || e.key === 'Delete' || e.key === ' ') P.h[r][c] = '';
+      else if (e.key === 'ArrowRight' && c + 1 < P.m) sec.c++;
+      else if (e.key === 'ArrowLeft' && c > 0) sec.c--;
+      else if (e.key === 'ArrowDown' && r + 1 < P.n) sec.r++;
+      else if (e.key === 'ArrowUp' && r > 0) sec.r--;
+      else return;
+      e.preventDefault();
+      cizDuzen();
+    });
+  }
+
+  // ---------------------------------------------------------------- panel
+  function panelKur() {
+    const tur = $('#tur');
+    tur.innerHTML = Object.keys(AYAR).map((k) => `<option value="${k}">${Motor.TURLER[k].ad}</option>`).join('');
+    tur.value = P.tip;
+    const A = AYAR[P.tip];
+    $('#boyut').innerHTML = A.boyut.map((v) => `<option value="${v}">${v}</option>`).join('');
+    $('#boyut').value = P.n;
+    $('#boyutEt').textContent = A.boyutAd || (A.sutun ? 'Satır' : 'Boyut (n×n)');
+    $('#sutun').classList.toggle('gizle', !A.sutun);
+    $('#sutunEt').classList.toggle('gizle', !A.sutun);
+    if (A.sutun) { $('#sutun').innerHTML = A.boyut.map((v) => `<option value="${v}">${v}</option>`).join(''); $('#sutun').value = P.m; $('#sutunEt').textContent = 'Sütun'; }
+    $('#boyut').disabled = P.tip === 'islem' || P.tip === 'metaforms';
+    // ek ayarlar
+    let ek = '';
+    if (P.tip === 'amiral') ek = `<div class="satir"><label>Filo</label><input type="text" id="filo" placeholder="ör. 3, 2, 2, 1, 1" value="${esc(P.filo || '')}"></div><div class="ipucu">Gemi uzunluklarını virgülle yazın.</div>`;
+    if (P.tip === 'sudoku' && (P.n === 6 || P.n === 8)) { const a = P.n === 6 ? ['2x3', '3x2'] : ['2x4', '4x2']; ek = `<div class="satir"><label>Kutular</label><select id="kutu">${a.map((k) => `<option value="${k}" ${(P.kutu || a[0]) === k ? 'selected' : ''}>${k[0]} satır × ${k[2]} sütun</option>`).join('')}</select></div>`; }
+    if (P.tip === 'yildiz') ek = `<div class="satir"><label>Her sırada yıldız</label><input type="number" id="yildizSay" min="1" max="3" value="${P.yildiz || 1}"></div>`;
+    ek += ozelPanelHtml();
+    $('#ekAyar').innerHTML = ek;
+    ozelPanelBagla();
+    if ($('#filo')) $('#filo').oninput = (e) => { P.filo = e.target.value; kaydetYerel(); };
+    if ($('#kutu')) $('#kutu').onchange = (e) => { P.kutu = e.target.value; cizDuzen(); };
+    if ($('#yildizSay')) $('#yildizSay').oninput = (e) => { P.yildiz = +e.target.value || 1; kaydetYerel(); };
+    // araçlar
+    if (!A.araclar.includes(arac)) arac = A.araclar[0];
+    $('#araclar').innerHTML = A.araclar.map((k) => `<label><input type="radio" name="arac" value="${k}" ${k === arac ? 'checked' : ''}><span>${ARAC[k][0]}</span></label>`).join('');
+    $('#araclar').querySelectorAll('input').forEach((x) => { x.onchange = () => { arac = x.value; sec = null; girdiKapat(); aracGoster(); cizDuzen(); }; });
+    aracGoster();
+    // şıklar
+    $('#secenekler').innerHTML = ['A', 'B', 'C', 'D', 'E'].map((h, i) => `<div><b>${h})</b><input type="text" data-s="${i}" value="${esc((P.secenek || [])[i] || '')}"></div>`).join('');
+    $('#secenekler').querySelectorAll('input').forEach((x) => { x.oninput = () => { P.secenek[+x.dataset.s] = x.value; kaydetYerel(); }; });
+  }
+  // ---------------------------------------------------------------- 2. aşama türlerinin ek panelleri
+  const PENTO_HARF = Object.keys(Motor.PENTO);
+  const pentoMini = (H, renk, k = 9) => { const R = Math.max(...H.map((x) => x[0])) + 1, C = Math.max(...H.map((x) => x[1])) + 1; return `<svg width="${C * k + 2}" height="${R * k + 2}">${H.map(([r, c]) => `<rect x="${c * k + 1}" y="${r * k + 1}" width="${k}" height="${k}" fill="${renk}" stroke="#333" stroke-width="0.7"/>`).join('')}</svg>`; };
+  function desenPalet() {
+    const tip = P.tip, L = [['', 'desen dışı'], ['.', 'boş kare'], ['*', tip === 'colours' ? '✓ işaret' : tip === 'metaforms' ? 'taralı (parçanın yeri)' : '★ yıldız'], ['x', 'X gelemez']];
+    if (tip === 'metaforms') { for (let v = 0; v < 9; v++) L.push(['p:' + v, Motor.MF.renk[Math.floor(v / 3)] + ' ' + Motor.MF.sekil[v % 3]]); for (let v = 0; v < 3; v++) L.push(['r:' + v, Motor.MF.renk[v] + ' kalem']); for (let v = 0; v < 3; v++) L.push(['s:' + v, 'boş ' + Motor.MF.sekil[v]]); }
+    return L;
+  }
+  function ozelPanelHtml() {
+    const t = P.tip;
+    if (t === 'carpmaca') return `<div class="satir"><label>Sayı aralığı</label><input type="text" id="aralik" value="${esc(P.aralik || '')}" placeholder="ör. 1-8"></div><label class="ipucu"><input type="checkbox" id="tekrar" ${P.tekrar ? 'checked' : ''}> Bir sayı tabloda birden çok kez kullanılabilir</label><div class="ipucu">Satır sonuçlarını soldaki, sütun sonuçlarını üstteki kutulara tıklayıp yazın. Boş kareler 0 sayılır.</div>`;
+    if (t === 'piramit') return `<div class="ipucu">Dairelere tıklayıp rakamları yazın. Satırın solundaki gri alana tıklayınca ok konur: cevap oklu basamaklardaki rakamların toplamıdır.</div>`;
+    if (t === 'cit') return `<div class="ipucu">Cevap (çitin içindeki sayıların toplamı) kendiliğinden hesaplanır; soru hücresi işaretlemeniz gerekmez.</div>`;
+    if (t === 'patika') return `<div class="ipucu">Şıkları şu işaretlerle yazın (yanındaki düğmeler ekler): │ ─ └ ┘ ┌ ┐ ■. Klavyeden kısaca | - L J F 7 # de yazabilirsiniz.</div><div class="palet" id="glif">${['│', '─', '└', '┘', '┌', '┐', '■'].map((g) => `<button data-g="${g}">${g}</button>`).join('')}</div>`;
+    if (t === 'abc') return `<div class="ipucu">Şıkları harf olarak yazın (ör. CDA); sıra önemli değildir.</div>`;
+    if (t === 'pentomino') {
+      const satirlar = (P.parcalar || []).map((p, k) => {
+        const H = (() => { try { return p.sekil && String(p.sekil).trim() ? null : Motor.PENTO[p.harf]; } catch (e) { return null; } })();
+        return `<div class="satir" data-p="${k}"><select data-pf="harf" style="width:72px">${PENTO_HARF.map((h) => `<option ${p.harf === h ? 'selected' : ''}>${h}</option>`).join('')}<option value="" ${!p.harf ? 'selected' : ''}>özel</option></select><input type="text" data-pf="ad" value="${esc(p.ad || '')}" placeholder="renk / ad (şıkta yazan)">${p.harf ? '' : `<input type="text" data-pf="sekil" value="${esc(p.sekil || '')}" placeholder="##./.##" style="width:80px">`}${H ? `<span style="flex-shrink:0">${pentoMini(H, renkBul(p.ad, k))}</span>` : ''}<button data-psil="${k}" title="Sil">✕</button></div>`;
+      }).join('');
+      return `<h2>Parçalar</h2><div class="ipucu">Kitapçıktaki her parçayı harfiyle seçin, rengini yazın (şıklarda bu adı kullanın). Harfler: ${PENTO_HARF.map((h) => `<span title="${h}">${h}</span>`).join(' ')}. Başka çokkare için "özel" seçip şeklini satırları / ile ayırarak yazın (ör. ##/#./#.).</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin:4px 0">${PENTO_HARF.map((h) => `<span style="text-align:center;font-size:11px">${pentoMini(Motor.PENTO[h], '#cbd5e1', 6)}<br>${h}</span>`).join('')}</div>
+        ${satirlar}<div class="dugmeler"><button id="pEkle">+ parça ekle</button></div>
+        <label class="ipucu"><input type="checkbox" id="ayna" ${P.ayna !== false ? 'checked' : ''}> Parçalar ters de çevrilebilir (ayna)</label>`;
+    }
+    if (['numbers', 'colours', 'metaforms'].includes(t)) {
+      const n = P.n, k = 26;
+      let h = '';
+      if (t === 'colours') h += `<div class="satir"><label>Kullanılan renkler</label><input type="text" id="renkler" value="${esc((P.renkler || []).join(', '))}"></div>`;
+      h += `<h2>İpuçları</h2><div class="ipucu">Önce aşağıdan bir işaret seçin, sonra ipucunun küçük tablosunda karelere tıklayın. Kesikli kare = desende yok. Tam tablo değil de parça desen verilmişse, kullanılmayan kareleri "desen dışı" yapın; program deseni sığdığı her yere kaydırarak dener.</div>`;
+      h += `<div class="palet" id="desenPalet">${desenPalet().map(([kod, ad]) => `<button data-dp="${kod}" title="${ad}" class="${kod === desenSec ? 'secili' : ''}" style="width:auto;height:auto;padding:2px 4px;display:flex;align-items:center;gap:3px"><svg width="22" height="22">${desenKodSvg(0, 0, 22, kod, t)}</svg><span style="font-weight:400;font-size:11px">${ad}</span></button>`).join('')}</div>`;
+      const ogeSec = (ip, i) => {
+        if (t !== 'metaforms') return `<input type="text" data-io="${i}" value="${esc(ip.ogeler || '')}" placeholder="${t === 'numbers' ? 'sayılar (ör. 5 7 9)' : 'renkler (ör. yeşil, sarı, kırmızı)'}">`;
+        const L = [...[...Array(9)].map((_, v) => Motor.MF.renk[Math.floor(v / 3)] + ' ' + Motor.MF.sekil[v % 3]), ...Motor.MF.renk, ...Motor.MF.sekil];
+        return `<select data-io="${i}"><option value="">parça seçin</option>${L.map((x) => `<option ${ip.ogeler === x ? 'selected' : ''}>${x}</option>`).join('')}</select>`;
+      };
+      (P.ipucu || []).forEach((ip, i) => {
+        let svg = `<svg width="${n * k + 2}" height="${n * k + 2}">`;
+        for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) svg += `<g data-dk="${i}|${r}|${c}" style="cursor:pointer">${desenKodSvg(c * k + 1, r * k + 1, k, (ip.desen[r] || [])[c] || '', t)}</g>`;
+        svg += '</svg>';
+        h += `<div style="border:1px solid #e2e5ea;border-radius:8px;padding:6px;margin:6px 0"><div class="satir"><b>${i + 1}.</b>${ogeSec(ip, i)}${t === 'numbers' ? `<input type="text" data-it="${i}" value="${esc(ip.toplam || '')}" placeholder="toplam" style="width:70px" title="★+★ = ? ipucunda toplam; ★+★ = ★ için ★ yazın">` : ''}<button data-isil="${i}" title="Sil">✕</button></div>${svg}</div>`;
+      });
+      h += `<div class="dugmeler"><button id="ipEkle">+ ipucu ekle</button></div>`;
+      if (t === 'metaforms') h += `<div class="ipucu">Parça: ipucunun yanındaki şekil. Kalem = rengi belli şekli belirsiz, boş şekil = şekli belli rengi belirsiz. Taralı karesi olmayan (yalnız X'li) desende X: parça o konumlara hiç gelmez.</div>`;
+      return h;
+    }
+    return '';
+  }
+  function ozelPanelBagla() {
+    const yeniden = () => { panelKur(); cizDuzen(); };
+    if ($('#aralik')) $('#aralik').oninput = (e) => { P.aralik = e.target.value; cizDuzen(); };
+    if ($('#tekrar')) $('#tekrar').onchange = (e) => { P.tekrar = e.target.checked; kaydetYerel(); };
+    if ($('#ayna')) $('#ayna').onchange = (e) => { P.ayna = e.target.checked; kaydetYerel(); };
+    if ($('#renkler')) $('#renkler').onchange = (e) => { P.renkler = e.target.value.split(',').map((x) => x.trim()).filter(Boolean); kaydetYerel(); };
+    if ($('#glif')) $('#glif').querySelectorAll('button').forEach((b) => { b.onmousedown = (e) => e.preventDefault(); b.onclick = () => { const a = document.activeElement; if (a && a.dataset && a.dataset.s != null) { a.value += b.dataset.g; a.dispatchEvent(new Event('input')); } else $('#secBilgi').textContent = 'Önce bir şık kutusuna tıklayın.'; }; });
+    const ek = $('#ekAyar');
+    ek.querySelectorAll('[data-p]').forEach((sat) => {
+      const k = +sat.dataset.p;
+      sat.querySelectorAll('[data-pf]').forEach((x) => { x.onchange = () => { P.parcalar[k][x.dataset.pf] = x.value; yeniden(); }; });
+    });
+    ek.querySelectorAll('[data-psil]').forEach((b) => { b.onclick = () => { P.parcalar.splice(+b.dataset.psil, 1); yeniden(); }; });
+    if ($('#pEkle')) $('#pEkle').onclick = () => { P.parcalar.push({ harf: 'F', ad: '' }); yeniden(); };
+    ek.querySelectorAll('[data-dp]').forEach((b) => { b.onclick = () => { desenSec = b.dataset.dp; yeniden(); }; });
+    ek.querySelectorAll('[data-dk]').forEach((g) => { g.onclick = () => { const [i, r, c] = g.dataset.dk.split('|').map(Number); const D = P.ipucu[i].desen; D[r][c] = D[r][c] === desenSec ? '' : desenSec; yeniden(); }; });
+    ek.querySelectorAll('[data-io]').forEach((x) => { x.onchange = () => { P.ipucu[+x.dataset.io].ogeler = x.value; kaydetYerel(); }; });
+    ek.querySelectorAll('[data-it]').forEach((x) => { x.onchange = () => { P.ipucu[+x.dataset.it].toplam = x.value; kaydetYerel(); }; });
+    ek.querySelectorAll('[data-isil]').forEach((b) => { b.onclick = () => { P.ipucu.splice(+b.dataset.isil, 1); yeniden(); }; });
+    if ($('#ipEkle')) $('#ipEkle').onclick = () => { P.ipucu.push({ ogeler: '', toplam: '', desen: [...Array(P.n)].map(() => Array(P.n).fill('.')) }); yeniden(); };
+  }
+
+  function aracGoster() {
+    $('#aracIpucu').textContent = (arac === 'yaz' && AYAR[P.tip].yaz) || ARAC[arac][1];
+    const pk = $('#paletKutu');
+    pk.classList.toggle('gizle', arac !== 'bolge' && arac !== 'gemi');
+    if (arac === 'gemi') {
+      pk.querySelector('.ipucu').textContent = 'Parça biçimini seçin:';
+      $('#palet').innerHTML = GEMI.map(([k, ad]) => `<button data-g="${k}" title="${ad}" class="${k === gemiSec ? 'secili' : ''}" style="width:auto;padding:2px 6px;display:flex;align-items:center;gap:4px"><svg width="22" height="22">${gemiSvg(0, 0, 22, k)}</svg>${ad}</button>`).join('');
+      $('#palet').querySelectorAll('button').forEach((b) => { b.onclick = () => { gemiSec = b.dataset.g; aracGoster(); }; });
+    }
+    if (arac === 'bolge') {
+      pk.querySelector('.ipucu').textContent = 'Bir renk seçin, hücrelerin üzerinde basılı tutup sürükleyin.';
+      const say = P.tip === 'kendoku' ? 16 : P.n;
+      $('#palet').innerHTML = [...Array(say)].map((_, i) => `<button data-r="${i}" style="background:${PASTEL[i % PASTEL.length]}" class="${i === renk ? 'secili' : ''}">${i + 1}</button>`).join('') + `<button data-r="-1" title="Sil" class="${renk === -1 ? 'secili' : ''}">✕</button>`;
+      $('#palet').querySelectorAll('button').forEach((b) => { b.onclick = () => { renk = +b.dataset.r; aracGoster(); }; });
+    }
+  }
+  function yukle(Q) {
+    P = Q; sec = null; girdiKapat();
+    if (!P.secenek) P.secenek = ['', '', '', ''];
+    if (!P.soru) P.soru = [];
+    panelKur(); cizDuzen();
+    $('#sonuc').innerHTML = '<div class="ipucu">Soruyu girip <b>Çöz</b> düğmesine basın. Sonuç ve adım adım çözüm burada görünecek.</div>';
+  }
+
+  // ---------------------------------------------------------------- çöz ve rapor
+  function coz() {
+    const out = $('#sonuc');
+    out.innerHTML = '<div class="ipucu">Çözülüyor… (bütün olasılıklar deneniyor)</div>';
+    setTimeout(() => {
+      let Mo;
+      try { Mo = Motor.modelKur(P); } catch (e) { out.innerHTML = `<div class="hata"><b>Soru girişi eksik ya da hatalı:</b> ${esc(e.message)}</div>`; return; }
+      const r = Motor.tumCozumler(Mo, { sinir: 12, sure: 20000 });
+      const a = Motor.adimAdim(Mo);
+      rapor(Mo, r, a);
+    }, 30);
+  }
+  function rapor(Mo, r, a) {
+    const Z = r.cozumler, o = [];
+    const s = P.n > 8 || P.m > 8 ? 30 : 38, sKucuk = P.n > 8 || P.m > 8 ? 22 : 28;
+    const fark = new Set();
+    const ozel = !!(Mo.kenar || Mo.pento || P.tip === 'piramit');
+    if (Z.length > 1) for (let i = 0; i < Mo.N; i++) if (Z.some((z) => z[i] !== Z[0][i])) fark.add(i);
+    const turAd = Motor.TURLER[P.tip].ad;
+    // karar
+    if (r.zamanAsimi) o.push(`<div class="karar yok">ARAMA SÜRESİ DOLDU<small>20 saniyede ${Z.length} çözüm bulundu, arama bitmedi. ${Z.length > 1 ? 'En az iki çözüm olduğu kesin: soru ÇİFT ÇÖZÜMLÜ.' : 'Girişi kontrol edin.'}</small></div>`);
+    else if (Z.length === 0) o.push(`<div class="karar yok">ÇÖZÜM YOK ✘<small>Bu kurallarla bulmacanın hiç çözümü yok. Soruda bir hata ya da girişte bir yanlışlık var.${a.durum === 'celiski' && a.celiski ? ' Çelişki: ' + esc(a.celiski.metin) : ''}</small></div>`);
+    else if (Z.length === 1) o.push(`<div class="karar tek">TEK ÇÖZÜM ✔<small>Bütün olasılıklar denendi (${r.dugum} durum, ${r.ms} ms): ${esc(turAd)} bulmacasının yalnız bir çözümü var.</small></div>`);
+    else o.push(`<div class="karar cift">ÇİFT ÇÖZÜM ✘ — ${r.tamam ? Z.length : 'en az ' + Z.length} farklı çözüm<small>Çözümler şu ${ozel ? 'yerlerde' : 'hücrelerde'} ayrılıyor: <b>${[...fark].slice(0, 30).map((i) => Motor.hAd(Mo, i)).join(', ')}${fark.size > 30 ? '…' : ''}</b>${ozel ? '' : ' (aşağıda pembe)'}.</small></div>`);
+    // çözümler
+    if (Z.length) {
+      o.push('<div class="cozumler">');
+      Z.slice(0, 6).forEach((z, k) => {
+        const d = z.map((v) => 1 << v), yaz = z.map(() => true);
+        o.push(`<figure><figcaption>${Z.length > 1 ? 'Çözüm ' + (k + 1) : 'Çözüm'}</figcaption>${ciz(P, Object.assign({ s, fark: ozel ? null : fark }, durumGorunum(Mo, d, yaz)))}</figure>`);
+      });
+      if (Z.length > 6) o.push(`<div class="ipucu">… ve ${Z.length - 6} çözüm daha.</div>`);
+      o.push('</div>');
+    }
+    // cevap / şık
+    if (Z.length && ((P.soru || []).length || Mo.cevap)) {
+      const sec = (P.secenek || []).map((x) => (x || '').trim());
+      const harf = (i) => 'ABCDE'[i];
+      const C = Z.map((z) => Motor.cevap(P, Mo, z));
+      const esl = C.map((c) => Motor.secenekEsle(sec, c));
+      const satir = C.map((c, k) => {
+        const L = esl[k].map((b, i) => (b ? harf(i) : null)).filter(Boolean);
+        const cv = Mo.cevap || !Mo.ikili ? esc(c.metin) : `${esc(c.harf)} (${c.sayi} tane ${Mo.degMetin(1)})`;
+        return `${Z.length > 1 ? `<b>Çözüm ${k + 1}:</b> ` : '<b>Cevap:</b> '}${cv}${sec.some(Boolean) ? ` → şık: <b>${L.length ? L.join(', ') : 'şıklarda YOK'}</b>` : ''}`;
+      });
+      const uyari = [];
+      const farkliCevap = new Set(C.map((c) => (c.anahtar != null ? c.anahtar : Mo.ikili ? c.harf : c.sayi)));
+      if (Z.length > 1 && farkliCevap.size === 1) uyari.push('Bulmacanın birden çok çözümü var ama sorulan hücrelerin cevabı hepsinde aynı. Soru cevap bakımından tek; yine de bulmaca kusurlu sayılır (dizgiye not düşülmeli).');
+      if (Z.length > 1 && farkliCevap.size > 1) uyari.push('Farklı çözümler farklı cevap veriyor: soru ÇİFT CEVAPLI.');
+      if (sec.some(Boolean)) {
+        esl.forEach((e, k) => { const t = e.filter(Boolean).length; if (t === 0) uyari.push(`${Z.length > 1 ? 'Çözüm ' + (k + 1) + ': d' : 'D'}oğru cevap şıklarda yok.`); if (t > 1) uyari.push(`${Z.length > 1 ? 'Çözüm ' + (k + 1) + ': d' : 'D'}oğru cevap birden çok şıkta var.`); });
+        const tekrar = sec.filter((x, i) => x && sec.indexOf(x) !== i);
+        if (tekrar.length) uyari.push(`Aynı şık iki kez yazılmış: ${esc(tekrar.join(', '))}.`);
+      }
+      o.push(`<div class="cevapKutu">${(P.soru || []).length ? `<b>${P.tip === 'abc' ? 'Yıldızlı noktalar' : P.tip === 'patika' ? 'Ok gösterilen satır' : 'Sorulan hücreler'}:</b> ${P.soru.map(([r, c]) => HARF[c] + (r + 1)).join(', ')}<br>` : P.tip === 'piramit' ? `<b>Oklu basamaklar:</b> ${(P.ok || []).map((x) => x + 1).join(', ')}<br>` : ''}${satir.join('<br>')}${uyari.length ? `<div style="color:#8a1f1f;margin-top:6px">⚠ ${uyari.join('<br>⚠ ')}</div>` : ''}</div>`);
+    }
+    // adımlar
+    o.push(`<div class="satir yazdirma" style="margin-top:14px"><label><input type="checkbox" id="adimTahta" checked> Her adımda tahtayı göster</label><button id="yazdir" style="margin-left:auto">Yazdır / PDF</button></div>`);
+    o.push('<h3>Adım adım çözüm</h3>');
+    o.push(`<div class="ipucu">Satırlar 1, 2, 3…; sütunlar A, B, C… diye adlandırılır (B3 = B sütunu, 3. satır). ${ozel ? 'Mavi: adımda bakılan çizgiler/daireler, yeşil: yeni kesinleşen çizgiler; × : burada çizgi olamaz.' : 'Mavi: adımda bakılan hücreler, yeşil: yeni kesinleşen hücreler. Küçük gri rakamlar o hücreye hâlâ yazılabilecek adaylardır.'}</div>`);
+    let no = 0;
+    const adimHtml = (st) => {
+      no++;
+      const et = { 'Tek aday': 'tekaday', 'Tek yer': 'tekyer', 'Diziliş': 'dizilis', 'Deneme': 'deneme' }[st.tur] || '';
+      const vs = new Set(st.vurgu || []), ys = new Set(st.yeni || []);
+      const tahta = ciz(P, Object.assign(ozel ? { s: sKucuk } : { s: sKucuk, vurgu: vs, yeni: ys }, durumGorunum(Mo, st.d, st.yaz, vs, ys)));
+      return `<div class="adim"><div><span class="no">${no}.</span><span class="etiket e-${et}">${esc(st.tur)}</span>${esc(st.metin)}</div><div class="mini">${tahta}</div></div>`;
+    };
+    const cozNo = (st) => { const k = Z.findIndex((z) => z.every((v, i) => Motor.tekDeg(st.d[i]) === v)); return k >= 0 && Z.length > 1 ? ` (Çözüm ${k + 1})` : ''; };
+    const dugumHtml = (nd) => {
+      const p = nd.adimlar.map(adimHtml);
+      if (nd.dal) {
+        const h = nd.dal.h, L = nd.dal.dallar;
+        p.push(`<div class="dal"><div class="dal-baslik">Mantıkla daha fazla ilerlenemiyor. ${esc(Motor.hAd(Mo, h))}${Mo.adlar ? '' : ' hücresi'} için ${L.length} ihtimal var: ${L.map((d) => esc(Motor.dm(Mo, h, d.v))).join(', ')}. Her birini ayrı ayrı deneyelim.</div>`);
+        L.forEach((d, k) => {
+          p.push(`<div class="ihtimal"><h4>İhtimal ${k + 1}: ${esc(Motor.hAd(Mo, h))} = ${esc(Motor.dm(Mo, h, d.v))}</h4>${dugumHtml(d.alt)}</div>`);
+        });
+        const iyi = L.filter((d) => agacCozum(d.alt)).length;
+        p.push(`<div class="sonuc ${iyi > 1 ? 'no' : 'ok'}">${iyi > 1 ? `Birden çok ihtimal çözüme ulaşıyor: bu yüzden bulmacanın çözümü tek değil.` : iyi === 1 ? 'Yalnız bir ihtimal çözüme ulaşıyor.' : 'Hiçbir ihtimal çözüme ulaşmıyor.'}</div></div>`);
+      } else if (nd.durum === 'cozuldu') p.push(`<div class="sonuc ok">✔ Bütün hücreler doldu, bütün kurallar sağlanıyor${cozNo(nd.st)}.</div>`);
+      else if (nd.durum === 'celiski') p.push(`<div class="sonuc no">✘ Çelişki: ${esc(nd.celiski ? nd.celiski.metin : '')} Bu yol olmaz.</div>`);
+      else p.push(`<div class="sonuc sinir">Bu yol çok dallı; adım adım anlatım burada kesildi. Kesin sonuç en üstteki sayımdadır.</div>`);
+      return p.join('');
+    };
+    const agacCozum = (nd) => nd.durum === 'cozuldu' || (nd.dal && nd.dal.dallar.some((d) => agacCozum(d.alt)));
+    o.push(`<div class="adimlar">${dugumHtml(a)}</div>`);
+    // kurallar
+    const TK = Motor.TURLER[P.tip].taktik;
+    if (TK) o.push(`<h3>Kısa yollar ve taktikler (${esc(turAd)})</h3><ul class="kurallar">${TK.map((k) => `<li>${esc(k)}</li>`).join('')}</ul>`);
+    o.push(`<h3>Programın kullandığı kurallar (${esc(turAd)})</h3><ul class="kurallar">${Motor.TURLER[P.tip].kural.map((k) => `<li>${esc(k)}</li>`).join('')}</ul>`);
+    o.push('<div class="ipucu">Adım türleri — Tek aday: hücreye yalnız bir değer kalmıştır. Tek yer: bir değer satır/sütun/bölgede yalnız bir hücreye girebilir. Diziliş: bir satırın ya da kafesin kurala uyan bütün yazılışları sayılır; hiçbirinde görünmeyen aday silinir. Deneme: bir değer yazılınca birkaç adımda çelişki çıkıyorsa o değer olamaz.</div>');
+    const out = $('#sonuc');
+    out.innerHTML = o.join('');
+    $('#adimTahta').onchange = (e) => out.querySelectorAll('.mini').forEach((m) => { m.style.display = e.target.checked ? '' : 'none'; });
+    $('#yazdir').onclick = () => window.print();
+    out.scrollIntoView({ behavior: 'smooth' });
+  }
+
+  // ---------------------------------------------------------------- başlat
+  function boyutDegis() {
+    const n = +$('#boyut').value, m = AYAR[P.tip].sutun ? +$('#sutun').value : n;
+    yukle(yeniP(P.tip, n, m));
+  }
+  function baslat() {
+    let Q = null;
+    try { Q = JSON.parse(localStorage.getItem('capraz_cozucu_son')); } catch (e) { Q = null; }
+    if (!Q || !AYAR[Q.tip]) Q = yeniP('sudoku', 6);
+    yukle(Q);
+    tahtaOlaylari();
+    $('#tur').onchange = (e) => { const t = e.target.value; yukle(yeniP(t, AYAR[t].v, AYAR[t].v)); };
+    $('#boyut').onchange = boyutDegis;
+    $('#sutun').onchange = boyutDegis;
+    $('#temizle').onclick = () => yukle(yeniP(P.tip, P.n, P.m));
+    $('#ornek').onclick = () => { const O = window.ORNEKLER && window.ORNEKLER[P.tip]; if (O) yukle(JSON.parse(JSON.stringify(O))); };
+    $('#cozBtn').onclick = coz;
+    $('#kaydet').onclick = () => {
+      const b = new Blob([JSON.stringify(P, null, 1)], { type: 'application/json' }), a = document.createElement('a');
+      a.href = URL.createObjectURL(b); a.download = `${P.tip}_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`; a.click();
+    };
+    $('#ac').onclick = () => $('#dosya').click();
+    $('#dosya').onchange = (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      f.text().then((t) => { try { const Q2 = JSON.parse(t); if (!AYAR[Q2.tip]) throw new Error('tür'); yukle(Q2); } catch (err) { $('#sonuc').innerHTML = '<div class="hata">Dosya okunamadı.</div>'; } });
+      e.target.value = '';
+    };
+  }
+  baslat();
+})();
+
+</script>
+</body>
+</html>
