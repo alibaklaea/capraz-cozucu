@@ -86,6 +86,7 @@ button.ana:hover { background:#174c9c; }
     </div>
     <div id="ekAyar"></div>
     <div class="dugmeler">
+      <button id="fotoOku" style="background:#1f5fbf;color:#fff;border-color:#1f5fbf">📷 Fotoğraf / PDF'ten oku</button>
       <button id="ornek">Örnek yükle</button>
       <button id="temizle">Tahtayı temizle</button>
     </div>
@@ -2070,9 +2071,943 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
       e.target.value = '';
     };
   }
+  window.CozucuArayuz = { yukle, al: () => P };
   baslat();
 })();
 
 </script>
+<script>
+// okuyucu.js — fotoğraf / PDF sayfasından bulmaca okuma (tarayıcıda, sunucusuz).
+// Akış: resim → adaylar() (sayfadaki bulmacaları bulur) → oku(resim, kutu, tip) → P (arayüzün bulmaca nesnesi).
+(function () {
+  'use strict';
+  // ================================================================ görüntü
+  function veriden(d) {
+    const w = d.width, h = d.height, N = w * h, R = new Uint8Array(N), G = new Uint8Array(N), B = new Uint8Array(N), Y = new Uint8Array(N);
+    for (let i = 0, j = 0; i < N; i++, j += 4) { R[i] = d.data[j]; G[i] = d.data[j + 1]; B[i] = d.data[j + 2]; Y[i] = (R[i] * 299 + G[i] * 587 + B[i] * 114) / 1000; }
+    return { w, h, R, G, B, Y };
+  }
+  function resimden(kaynak, maks) {
+    const w0 = kaynak.naturalWidth || kaynak.width, h0 = kaynak.naturalHeight || kaynak.height;
+    const k = Math.min(1, (maks || 3000) / Math.max(w0, h0)), w = Math.round(w0 * k), h = Math.round(h0 * k);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.drawImage(kaynak, 0, 0, w, h);
+    return veriden(x.getImageData(0, 0, w, h));
+  }
+  function kucult(I, f) {
+    const w = Math.floor(I.w / f), h = Math.floor(I.h / f), N = w * h, o = { w, h, R: new Uint8Array(N), G: new Uint8Array(N), B: new Uint8Array(N), Y: new Uint8Array(N) };
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let r = 0, g = 0, b = 0, yy = 0;
+      for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) { const p = (y * f + j) * I.w + x * f + i; r += I.R[p]; g += I.G[p]; b += I.B[p]; yy = Math.min(255, yy) + 0; yy += I.Y[p]; }
+      const q = y * w + x, a = f * f; o.R[q] = r / a; o.G[q] = g / a; o.B[q] = b / a; o.Y[q] = yy / a;
+    }
+    return o;
+  }
+  const yuzdelik = (A, p) => { const H = new Uint32Array(256); for (let i = 0; i < A.length; i += 7) H[A[i]]++; let t = 0; const S = H.reduce((a, b) => a + b, 0) * p; for (let v = 0; v < 256; v++) { t += H[v]; if (t >= S) return v; } return 255; };
+  // koyu (mürekkep/çizgi) maskesi: sayfanın beyazına göre + yerel ortalamaya göre (fotoğraftaki gölge için)
+  function koyuMaske(I, oran) {
+    const { w, h, Y } = I, beyaz = Math.max(120, yuzdelik(Y, 0.9)), M = new Uint8Array(w * h);
+    const S = new Float64Array((w + 1) * (h + 1));
+    for (let y = 0; y < h; y++) { let t = 0; for (let x = 0; x < w; x++) { t += Y[y * w + x]; S[(y + 1) * (w + 1) + x + 1] = S[y * (w + 1) + x + 1] + t; } }
+    const r = Math.max(8, Math.round(Math.min(w, h) / 24)), kesin = beyaz * 0.35, sinir = beyaz * (oran || 0.78);
+    for (let y = 0; y < h; y++) {
+      const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+      for (let x = 0; x < w; x++) {
+        const v = Y[y * w + x];
+        if (v < kesin) { M[y * w + x] = 1; continue; }
+        if (v > sinir) continue;
+        const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+        const ort = (S[y1 * (w + 1) + x1] - S[y0 * (w + 1) + x1] - S[y1 * (w + 1) + x0] + S[y0 * (w + 1) + x0]) / ((y1 - y0) * (x1 - x0));
+        if (v < ort * 0.8) M[y * w + x] = 1;
+      }
+    }
+    M.beyaz = beyaz;
+    return M;
+  }
+  // bağlı bileşenler (8 komşu)
+  function bilesenler(M, w, h, minAlan, L) {
+    L = L || new Int32Array(w * h); const st = new Int32Array(w * h), out = []; let id = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (!M[i] || L[i]) continue;
+      id++; let sp = 0; st[sp++] = i; L[i] = id;
+      let x0 = w, y0 = h, x1 = 0, y1 = 0, a = 0, sx = 0, sy = 0;
+      while (sp) {
+        const j = st[--sp], x = j % w, y = (j - x) / w; a++; sx += x; sy += y;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+          const q = yy * w + xx; if (M[q] && !L[q]) { L[q] = id; st[sp++] = q; }
+        }
+      }
+      if (a >= minAlan) out.push({ id, x0, y0, x1, y1, w: x1 - x0 + 1, h: y1 - y0 + 1, a, cx: sx / a, cy: sy / a });
+    }
+    return { L, out };
+  }
+  // yatay/dikey uzun koşular (çizgi) maskesi
+  function kosuMaske(D, w, h, Lmin, dikey) {
+    const O = new Uint8Array(w * h), A = dikey ? w : h, B = dikey ? h : w, at = dikey ? (a, b) => b * w + a : (a, b) => a * w + b;
+    for (let a = 0; a < A; a++) { let bas = -1; for (let b = 0; b <= B; b++) { const k = b < B && D[at(a, b)]; if (k && bas < 0) bas = b; if (!k && bas >= 0) { if (b - bas >= Lmin) for (let t = bas; t < b; t++) O[at(a, t)] = 1; bas = -1; } } }
+    return O;
+  }
+  // 4 köşeden düzleştirerek kırp (fotoğraf için perspektif düzeltme). K = [[x,y] sol-üst, sağ-üst, sağ-alt, sol-alt]
+  function kirp(I, K, W, H) {
+    const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = K;
+    const dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
+    let g = 0, hh = 0; const det = dx1 * dy2 - dx2 * dy1;
+    if (Math.abs(det) > 1e-9) { g = (sx * dy2 - dx2 * sy) / det; hh = (dx1 * sy - sx * dy1) / det; }
+    const a = x1 - x0 + g * x1, b = x3 - x0 + hh * x3, c = x0, d = y1 - y0 + g * y1, e = y3 - y0 + hh * y3, f = y0;
+    const N = W * H, o = { w: W, h: H, R: new Uint8Array(N), G: new Uint8Array(N), B: new Uint8Array(N), Y: new Uint8Array(N) };
+    for (let v = 0; v < H; v++) for (let u = 0; u < W; u++) {
+      const s = (u + 0.5) / W, t = (v + 0.5) / H, z = g * s + hh * t + 1, x = (a * s + b * t + c) / z - 0.5, y = (d * s + e * t + f) / z - 0.5;
+      const xi = Math.max(0, Math.min(I.w - 2, Math.floor(x))), yi = Math.max(0, Math.min(I.h - 2, Math.floor(y))), fx = Math.max(0, Math.min(1, x - xi)), fy = Math.max(0, Math.min(1, y - yi));
+      const p = yi * I.w + xi, q = v * W + u;
+      for (const k of ['R', 'G', 'B', 'Y']) { const A = I[k]; o[k][q] = (A[p] * (1 - fx) + A[p + 1] * fx) * (1 - fy) + (A[p + I.w] * (1 - fx) + A[p + I.w + 1] * fx) * fy; }
+    }
+    return o;
+  }
+  const medyan = (A) => { if (!A.length) return 0; const B = A.slice().sort((x, y) => x - y); return B[B.length >> 1]; };
+
+  // ================================================================ sayfadaki bulmacaları bul
+  function adaylar(I0) {
+    const f = Math.max(1, Math.round(Math.max(I0.w, I0.h) / 2000)), I = f > 1 ? kucult(I0, f) : I0, { w, h } = I;
+    const D = koyuMaske(I), Lr = Math.max(14, Math.round(Math.min(w, h) * 0.03));
+    const HM = kosuMaske(D, w, h, Lr, false), VM = kosuMaske(D, w, h, Lr, true), C = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) C[i] = HM[i] | VM[i];
+    const { L, out } = bilesenler(C, w, h, 40), A = [];
+    for (const b of out) {
+      if (b.w < w * 0.08 || b.h < w * 0.08 || b.w > w * 0.95) continue;
+      const say = (dikey) => { let n = 0, onc = false; const U = dikey ? b.w : b.h, V = dikey ? b.h : b.w; for (let a = 0; a < U; a++) { let k = 0; for (let t = 0; t < V; t++) { const x = dikey ? b.x0 + a : b.x0 + t, y = dikey ? b.y0 + t : b.y0 + a, i = y * w + x; if (L[i] === b.id && (dikey ? VM[i] : HM[i])) k++; } const ok = k >= V * 0.45; if (ok && !onc) n++; onc = ok; } return n; };
+      const hs = say(false), vs = say(true);
+      if ((hs >= 3 && vs >= 3) || (hs >= 2 && vs >= 2 && b.w / b.h < 2.2 && b.h / b.w < 2.2 && b.w > w * 0.1)) A.push({ x0: b.x0 * f, y0: b.y0 * f, x1: (b.x1 + 1) * f, y1: (b.y1 + 1) * f, tur: 'cizgi', satir: hs - 1, sutun: vs - 1 });
+    }
+    // küçük benzer parçaların düzenli kümeleri (noktalı ızgara, kutular, daireler)
+    const L2 = new Int32Array(w * h), { out: P } = bilesenler(D, w, h, 3, L2);
+    const kucuk = P.filter((b) => b.w <= w * 0.07 && b.h <= w * 0.07 && b.w / b.h < 1.6 && b.h / b.w < 4 && !(C[Math.round(b.cy) * w + Math.round(b.cx)] && b.w > 6));
+    const grup = kumele(kucuk, (a, b) => { const s = Math.max(a.w, a.h, b.w, b.h, 4); return Math.abs(a.cx - b.cx) < s * 2.4 + 4 && Math.abs(a.cy - b.cy) < s * 2.4 + 4 && Math.max(a.w, a.h) < 2.2 * Math.max(b.w, b.h) && Math.max(b.w, b.h) < 2.2 * Math.max(a.w, a.h); });
+    for (const G of grup) {
+      if (G.length < 9) continue;
+      const x0 = Math.min(...G.map((b) => b.x0)), y0 = Math.min(...G.map((b) => b.y0)), x1 = Math.max(...G.map((b) => b.x1)), y1 = Math.max(...G.map((b) => b.y1));
+      if (x1 - x0 < w * 0.08 || y1 - y0 < w * 0.08) continue;
+      const s = medyan(G.map((b) => Math.max(b.w, b.h))), tol = Math.max(2, s * 0.6);
+      const hizali = G.filter((a) => G.some((b) => b !== a && Math.abs(a.cx - b.cx) < tol && Math.abs(a.cy - b.cy) > s) && G.some((b) => b !== a && Math.abs(a.cy - b.cy) < tol && Math.abs(a.cx - b.cx) > s)).length;
+      if (hizali < G.length * 0.6) continue;
+      const k = { x0: x0 * f, y0: y0 * f, x1: (x1 + 1) * f, y1: (y1 + 1) * f, tur: 'grup', adet: G.length };
+      if (A.some((a) => a.tur === 'cizgi' && k.x0 >= a.x0 - 5 && k.x1 <= a.x1 + 5 && k.y0 >= a.y0 - 5 && k.y1 <= a.y1 + 5)) continue;
+      A.push(k);
+    }
+    // iç içe çizgi adaylarında büyüğü kalsın
+    const S = A.filter((a) => !A.some((b) => b !== a && b.tur === 'cizgi' && a.x0 >= b.x0 - 3 && a.x1 <= b.x1 + 3 && a.y0 >= b.y0 - 3 && a.y1 <= b.y1 + 3 && (b.x1 - b.x0) * (b.y1 - b.y0) > (a.x1 - a.x0) * (a.y1 - a.y0)));
+    return S.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+  }
+  function kumele(L, yakin) {
+    const p = L.map((_, i) => i), bul = (x) => (p[x] === x ? x : (p[x] = bul(p[x])));
+    const S = L.map((b, i) => i).sort((a, b) => L[a].cx - L[b].cx);
+    for (let i = 0; i < S.length; i++) for (let j = i + 1; j < S.length; j++) {
+      const a = L[S[i]], b = L[S[j]]; if (b.cx - a.cx > 80) break;
+      if (yakin(a, b)) p[bul(S[i])] = bul(S[j]);
+    }
+    const G = new Map(); L.forEach((b, i) => { const r = bul(i); if (!G.has(r)) G.set(r, []); G.get(r).push(b); });
+    return [...G.values()];
+  }
+
+  // ================================================================ karakter tanıma (şablon eşleme)
+  let SABLON = null;
+  const OZ_W = 10, OZ_H = 14;
+  function ozellik(M, w, x0, y0, bw, bh, L, id) {
+    const F = new Float32Array(OZ_W * OZ_H);
+    for (let gy = 0; gy < OZ_H; gy++) for (let gx = 0; gx < OZ_W; gx++) {
+      let t = 0;
+      for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
+        const x = x0 + Math.min(bw - 1, Math.floor(((gx + (i + 0.5) / 3) / OZ_W) * bw)), y = y0 + Math.min(bh - 1, Math.floor(((gy + (j + 0.5) / 3) / OZ_H) * bh)), q = y * w + x;
+        if (L ? L[q] === id : M[q]) t++;
+      }
+      F[gy * OZ_W + gx] = t / 9;
+    }
+    return F;
+  }
+  function delik(M, w, b, L, id) {
+    const W = b.w + 2, H = b.h + 2, G = new Uint8Array(W * H), ink = (x, y) => { const q = (b.y0 + y) * w + b.x0 + x; return L ? L[q] === id : M[q]; };
+    for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) if (ink(x, y)) G[(y + 1) * W + x + 1] = 1;
+    const st = [0]; G[0] = 2;
+    while (st.length) { const j = st.pop(), x = j % W, y = (j - x) / W; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue; const q = yy * W + xx; if (!G[q]) { G[q] = 2; st.push(q); } } }
+    let n = 0; const min = Math.max(2, b.w * b.h * 0.004);
+    for (let i = 0; i < W * H; i++) if (!G[i]) { let a = 0; const s2 = [i]; G[i] = 3; while (s2.length) { const j = s2.pop(); a++; const x = j % W, y = (j - x) / W; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, yy = y + dy; const q = yy * W + xx; if (xx >= 0 && yy >= 0 && xx < W && yy < H && !G[q]) { G[q] = 3; s2.push(q); } } } if (a >= min) n++; }
+    return Math.min(2, n);
+  }
+  function sablonlar() {
+    if (SABLON) return SABLON;
+    SABLON = [];
+    const Z = 120, c = document.createElement('canvas'); c.width = c.height = Z;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    const fontlar = ['Arial', 'Helvetica', 'Verdana', 'Tahoma', 'Segoe UI', 'Calibri', 'Trebuchet MS', 'Century Gothic', 'Franklin Gothic Medium', 'Gill Sans MT', 'Times New Roman', 'Roboto', 'DejaVu Sans', 'Liberation Sans', 'sans-serif'];
+    const karakter = [...'0123456789', '+', '-', 'x', '×', '/', ':', '?', '<', '>', ...'ABCDEFGH'];
+    const gorulen = new Set();
+    for (const f of fontlar) for (const kal of ['400', '700']) for (const ch of karakter) {
+      x.fillStyle = '#fff'; x.fillRect(0, 0, Z, Z); x.fillStyle = '#000'; x.font = `${kal} 76px "${f}"`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(ch, Z / 2, Z / 2 + 4);
+      const d = x.getImageData(0, 0, Z, Z).data, M = new Uint8Array(Z * Z);
+      for (let i = 0; i < Z * Z; i++) M[i] = d[i * 4] < 128 ? 1 : 0;
+      const { L, out } = bilesenler(M, Z, Z, 4);
+      if (!out.length) continue;
+      const b = out.reduce((p, q) => (q.a > p.a ? q : p));
+      const F = ozellik(M, Z, b.x0, b.y0, b.w, b.h, L, b.id), anahtar = ch + Array.from(F, (v) => Math.round(v * 4)).join('');
+      if (gorulen.has(anahtar)) continue; gorulen.add(anahtar);
+      SABLON.push({ ch: ch === '×' ? 'x' : ch === ':' ? '/' : ch, F, a: b.w / b.h, dl: delik(M, Z, b, L, b.id) });
+    }
+    return SABLON;
+  }
+  function tani(M, w, b, L, izin) {
+    const F = ozellik(M, w, b.x0, b.y0, b.w, b.h, L, b.id), a = b.w / b.h, dl = b.h >= 7 ? delik(M, w, b, L, b.id) : -1;
+    let en = null, ed = 1e9, ikinci = 1e9;
+    for (const S of sablonlar()) {
+      if (izin && !izin.includes(S.ch)) continue;
+      let d = 0; for (let i = 0; i < F.length; i++) { const t = F[i] - S.F[i]; d += t * t; }
+      d = d / F.length + 0.12 * Math.log(a / S.a) ** 2 + (dl >= 0 && dl !== S.dl ? 0.06 : 0);
+      if (d < ed) { if (en && en.ch !== S.ch) ikinci = ed; ed = d; en = S; } else if (d < ikinci && en && S.ch !== en.ch) ikinci = d;
+    }
+    // − ile / şablonla karışabiliyor: şekle bak (− yatık ve basık, / dik ve eğik)
+    if (en && (en.ch === '-' || en.ch === '/') && (!izin || (izin.includes('-') && izin.includes('/')))) {
+      const ch = a >= 1.5 ? '-' : '/';
+      if (ch !== en.ch) return { ch, d: ed, fark: 1 };
+    }
+    return { ch: en ? en.ch : '?', d: ed, fark: ikinci - ed };
+  }
+
+  // ================================================================ ızgara (kafes) bulma
+  function tepeler(P, oran) {
+    const mx = Math.max(...P), esik = mx * oran, T = [];
+    let bas = -1;
+    for (let i = 0; i <= P.length; i++) {
+      const k = i < P.length && P[i] >= esik;
+      if (k && bas < 0) bas = i;
+      if (!k && bas >= 0) { let t = 0, s = 0, m = 0; for (let j = bas; j < i; j++) { t += P[j] * j; s += P[j]; m = Math.max(m, P[j]); } T.push({ c: t / s, k: i - bas, g: m }); bas = -1; }
+    }
+    return T;
+  }
+  function kafes(T, uzun) {
+    if (T.length < 2) return null;
+    T = T.slice().sort((p, q) => p.c - q.c);
+    const fark = (L) => { const d = []; for (let i = 1; i < L.length; i++) d.push(L[i].c - L[i - 1].c); return d; };
+    let s = medyan(fark(T).filter((x) => x > uzun * 0.03));
+    if (!s) return null;
+    // kalın çizginin iki kenarı iki tepe verir: yakın tepeleri birleştir
+    const B = [];
+    for (const t of T) { const o = B[B.length - 1]; if (o && t.c - o.c1 < s * 0.2) { o.t += t.c * t.g; o.w += t.g; o.c1 = t.c; o.g = Math.max(o.g, t.g); o.c = o.t / o.w; } else B.push({ c: t.c, c1: t.c, t: t.c * t.g, w: t.g, g: t.g }); }
+    const pos = B.map((t) => t.c), d = fark(B);
+    s = medyan(d.filter((x) => x > uzun * 0.03)) || s;
+    for (let k = 0; k < 3; k++) s = medyan(d.filter((x) => x > s * 0.6).map((x) => x / Math.max(1, Math.round(x / s))));
+    let en = null;
+    for (let i = 0; i < pos.length; i++) {
+      const Z = [[i, 0]]; let son = i;
+      for (let j = i + 1; j < pos.length; j++) { const q = (pos[j] - pos[son]) / s, r = Math.round(q); if (r >= 1 && r <= 2 && Math.abs(q - r) < 0.15 * r) { Z.push([j, r]); son = j; } else if (q > 2.3) break; }
+      const uz = pos[Z[Z.length - 1][0]] - pos[Z[0][0]];
+      if (!en || Z.length > en.Z.length || (Z.length === en.Z.length && uz > en.uz)) en = { Z, uz };
+    }
+    const X = [pos[en.Z[0][0]]];
+    for (let k = 1; k < en.Z.length; k++) { const [j, r] = en.Z[k], p = X[X.length - 1]; if (r === 2) X.push((p + pos[j]) / 2); X.push(pos[j]); }
+    return X.length >= 2 ? X : null;
+  }
+  // ızgara: dış çerçeve (en dıştaki boydan boya çizgiler) + eşit aralıklı iç çizgiler
+  function izgaraBul(C, D, ip) {
+    const { w, h } = C, k = Math.max(2, Math.round(Math.min(w, h) / 160)), Ph = new Float32Array(h), Pv = new Float32Array(w);
+    for (let y = k; y < h - k; y++) for (let x = k; x < w - k; x++) {
+      const i = y * w + x; if (!D[i]) continue;
+      if (!(D[i - k * w] && D[i + k * w])) Ph[y]++;
+      if (!(D[i - k] && D[i + k])) Pv[x]++;
+    }
+    const kapsam = (v, dikey, A0, A1) => { let t = 0, n = 0; for (let u = Math.round(A0); u < A1; u += 2) { n++; let var_ = false; for (let e = -2; e <= 2 && !var_; e++) { const x = dikey ? Math.round(v) + e : u, y = dikey ? u : Math.round(v) + e; if (x >= 0 && y >= 0 && x < w && y < h && D[y * w + x]) var_ = true; } if (var_) t++; } return t / Math.max(1, n); };
+    const birles = (T, ara) => { const B = []; for (const t of T.slice().sort((p, q) => p.c - q.c)) { const o = B[B.length - 1]; if (o && t.c - o.c1 < ara) { o.t += t.c * t.g; o.w += t.g; o.c1 = t.c; o.g = Math.max(o.g, t.g); o.c = o.t / o.w; } else B.push({ c: t.c, c1: t.c, t: t.c * t.g, w: t.g, g: t.g }); } return B; };
+    const eksen = (P, uzun, bekA, bekB) => {
+      const T = birles(tepeler(P, 0.08), uzun * 0.012), mx = Math.max(...T.map((t) => t.g)), G = T.filter((t) => t.g >= mx * 0.42);
+      if (G.length < 2) return null;
+      const yakin = (v) => G.reduce((p, q) => (Math.abs(q.c - v) < Math.abs(p.c - v) ? q : p));
+      let A = bekA != null ? yakin(bekA) : G[0], B = bekB != null ? yakin(bekB) : G[G.length - 1];
+      if (bekA != null && Math.abs(A.c - bekA) > uzun * 0.08) A = G[0];
+      if (bekB != null && Math.abs(B.c - bekB) > uzun * 0.08) B = G[G.length - 1];
+      return { T, G, a: A.c, b: B.c, P };
+    };
+    const ex = eksen(Pv, w, ip && ip.x0, ip && ip.x1), ey = eksen(Ph, h, ip && ip.y0, ip && ip.y1);
+    if (!ex || !ey) return null;
+    // uçtaki çizgiler boydan boya değilse içeri kay (yazı satırı vb.)
+    const daralt = (e, f, dikey) => { for (let t = 0; t < 6; t++) { const i = e.G.findIndex((g) => g.c === e.a), j = e.G.findIndex((g) => g.c === e.b); let deg = false; if (kapsam(e.a, dikey, f.a, f.b) < 0.85 && i + 1 < j) { e.a = e.G[i + 1].c; deg = true; } if (kapsam(e.b, dikey, f.a, f.b) < 0.85 && j - 1 > i) { e.b = e.G[j - 1].c; deg = true; } if (!deg) break; } };
+    daralt(ey, ex, false); daralt(ex, ey, true); daralt(ey, ex, false);
+    // hücre sayısı: tüm konumlarda çizgi bulunan en büyük n
+    const say = (e) => {
+      const L = e.b - e.a; let en = 1;
+      for (let n = 2; n <= 16; n++) {
+        const s = L / n; if (s < 9) break;
+        const pen = Math.max(2, s * 0.06), H = [];
+        for (let i = 0; i <= n; i++) { const c = e.a + i * s; let m = 0; for (let x = Math.round(c - pen); x <= c + pen; x++) if (x >= 0 && x < e.P.length) m = Math.max(m, e.P[x]); H.push(m); }
+        const mx = Math.max(...H), ic = H.slice(1, -1);
+        if (Math.min(...ic) >= mx * 0.12) en = n;
+      }
+      return en;
+    };
+    let n = say(ey), m = say(ex);
+    // kare hücre varsayımıyla tutarlılık: biri diğerinin katıysa kare hücreye uydur
+    const sx = (ex.b - ex.a) / m, sy = (ey.b - ey.a) / n;
+    if (sx / sy > 1.6 || sy / sx > 1.6) { const s0 = Math.min(sx, sy); m = Math.round((ex.b - ex.a) / s0); n = Math.round((ey.b - ey.a) / s0); }
+    if (n < 2 || m < 2) return null;
+    const yerler = (e, n) => { const s = (e.b - e.a) / n, X = []; for (let i = 0; i <= n; i++) { let c = e.a + i * s; const t = e.T.filter((q) => Math.abs(q.c - c) < s * 0.18).sort((p, q) => q.g - p.g)[0]; if (t && i > 0 && i < n) c = t.c; X.push(c); } return X; };
+    const X = yerler(ex, m), Y = yerler(ey, n);
+    return { X, Y, s: ((X[m] - X[0]) / m + (Y[n] - Y[0]) / n) / 2 };
+  }
+
+  // ================================================================ hücre okuma
+  function renkAdi(r, g, b) {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), v = mx, s = mx ? (mx - mn) / mx : 0;
+    if (v < 75) return 'siyah';
+    if (s < 0.07) return v < 205 ? 'gri' : 'beyaz';
+    let hue; const d = mx - mn;
+    if (mx === r) hue = ((g - b) / d) * 60; else if (mx === g) hue = ((b - r) / d) * 60 + 120; else hue = ((r - g) / d) * 60 + 240;
+    if (hue < 0) hue += 360;
+    if (hue < 14 || hue >= 335) return 'kirmizi';
+    if (hue < 42) return 'turuncu';
+    if (hue < 70) return 'sari';
+    if (hue < 165) return 'yesil';
+    if (hue < 255) return 'mavi';
+    return 'pembe';
+  }
+  // bölgenin zemin rengi (mürekkep hariç)
+  function zemin(C, x0, y0, x1, y1) {
+    const Ys = []; for (let y = Math.round(y0); y < y1; y += 2) for (let x = Math.round(x0); x < x1; x += 2) Ys.push(C.Y[y * C.w + x]);
+    const m = medyan(Ys); let r = 0, g = 0, b = 0, n = 0;
+    for (let y = Math.round(y0); y < y1; y += 2) for (let x = Math.round(x0); x < x1; x += 2) { const i = y * C.w + x; if (C.Y[i] >= m - 30) { r += C.R[i]; g += C.G[i]; b += C.B[i]; n++; } }
+    n = n || 1; return { r: r / n, g: g / n, b: b / n, y: m, ad: renkAdi(r / n, g / n, b / n) };
+  }
+  // bir dikdörtgendeki yazıları oku → [{t, x, y (0..1), h}]
+  function yaziOku(C, x0, y0, x1, y1, izin, ops) {
+    ops = ops || {}; izin = izin || '0123456789?+-x/';
+    x0 = Math.max(0, Math.round(x0)); y0 = Math.max(0, Math.round(y0)); x1 = Math.min(C.w, Math.round(x1)); y1 = Math.min(C.h, Math.round(y1));
+    const w = x1 - x0, h = y1 - y0; if (w < 4 || h < 4) return [];
+    const Z = ops.zemin || zemin(C, x0, y0, x1, y1), esik = Math.min(Z.y * 0.62, Z.y - 55), M = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y0 + y) * C.w + x0 + x; M[y * w + x] = C.Y[i] < esik && (!ops.renkli || renkAdi(C.R[i], C.G[i], C.B[i]) === 'siyah' || C.Y[i] < 90) ? 1 : 0; }
+    const hucre = ops.hucre || Math.min(w, h), { L, out } = bilesenler(M, w, h, 3);
+    const B0 = out.filter((b) => {
+      const kenar = b.x0 === 0 || b.y0 === 0 || b.x1 === w - 1 || b.y1 === h - 1;
+      if (b.w > hucre * 0.85 || b.h > hucre * 0.85) return false; // çizgi / çerçeve
+      if ((b.h > hucre * 0.45 && b.w < b.h * 0.15) || (b.w > hucre * 0.45 && b.h < b.w * 0.15)) return false; // kutu kenarı parçası
+      if (kenar && (b.w > hucre * 0.35 || b.h > hucre * 0.35 || b.a < 6)) return false;
+      return true;
+    });
+    const minH = hucre * (ops.minH || 0.13), ana = B0.filter((b) => b.h >= minH);
+    const B = B0.filter((b) => b.h >= minH || ((b.h >= hucre * 0.03 || b.w >= hucre * 0.04) && b.a >= 2 && ana.some((a) => Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) >= -1 && b.cy > a.y0 - 1 && b.cy < a.y1 + 1 && Math.max(b.x0 - a.x1, a.x0 - b.x1) < a.h * 0.7 + 2)));
+    const K = B.map((b) => Object.assign(b, izin.includes('•') && b.a > b.w * b.h * 0.72 && b.w / b.h > 0.8 && b.h / b.w > 0.8 && delik(M, w, b, L, b.id) === 0 ? { ch: '•', d: 0, fark: 1 } : tani(M, w, b, L, izin.replace('•', '')))).sort((a, b) => a.cx - b.cx);
+    const T = [];
+    for (const b of K) {
+      const son = T[T.length - 1], ust = son && son.P[son.P.length - 1];
+      const hmax = son ? Math.max(son.y1 - son.y0, b.h) : 0;
+      const ortak = son ? Math.min(son.y1, b.y1) - Math.max(son.y0, b.y0) : -1;
+      if (son && ortak >= Math.min(b.h, son.y1 - son.y0) * 0.4 - 1 && b.x0 - ust.x1 < hmax * 0.6 + 2) { son.P.push(b); son.y0 = Math.min(son.y0, b.y0); son.y1 = Math.max(son.y1, b.y1); son.x1 = b.x1; }
+      else T.push({ P: [b], x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 });
+    }
+    return T.map((t) => ({ t: t.P.map((b) => b.ch).join(''), x: ((t.x0 + t.x1) / 2) / w, y: ((t.y0 + t.y1) / 2) / h, h: (t.y1 - t.y0) / hucre, d: Math.max(...t.P.map((b) => b.d)), sup: t.P.some((b) => b.fark < 0.012), px: x0 + (t.x0 + t.x1) / 2, py: y0 + (t.y0 + t.y1) / 2 }));
+  }
+  // çizgi kalınlıkları → kalın kenarlar
+  function kalinKenarlar(C, D, X, Y) {
+    const n = Y.length - 1, m = X.length - 1, s = (X[m] - X[0]) / m, w = C.w;
+    const kos = (x, y, dikey) => { // (x,y) yakınındaki koyu koşu uzunluğu
+      const ara = Math.round(s * 0.18); let en = 0;
+      for (let t = -ara; t <= ara; t++) {
+        const xx = dikey ? Math.round(x + t) : Math.round(x), yy = dikey ? Math.round(y) : Math.round(y + t);
+        if (xx < 0 || yy < 0 || xx >= w || yy >= C.h || !D[yy * w + xx]) continue;
+        let a = 0; while (a < ara * 2) { const q = dikey ? yy * w + xx - a - 1 : (yy - a - 1) * w + xx; if (q < 0 || !D[q]) break; a++; }
+        let b = 0; while (b < ara * 2) { const q = dikey ? yy * w + xx + b + 1 : (yy + b + 1) * w + xx; if (q >= D.length || !D[q]) break; b++; }
+        en = Math.max(en, a + b + 1);
+      }
+      return en;
+    };
+    const olc = (x0, y0, x1, y1, dikey) => { const L = []; for (let k = 0.3; k <= 0.71; k += 0.05) L.push(kos(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, dikey)); return medyan(L); };
+    const V = [], H = [], hepsi = [];
+    for (let r = 0; r < n; r++) { V.push([]); for (let c = 1; c < m; c++) { const t = olc(X[c], Y[r], X[c], Y[r + 1], true); V[r].push(t); hepsi.push(t); } }
+    for (let r = 1; r < n; r++) { H.push([]); for (let c = 0; c < m; c++) { const t = olc(X[c], Y[r], X[c + 1], Y[r], false); H[r - 1].push(t); hepsi.push(t); } }
+    const S = hepsi.slice().sort((a, b) => a - b), ince = S[Math.floor(S.length * 0.15)] || 1, kalin = S[Math.floor(S.length * 0.95)] || 1;
+    const esik = kalin >= ince * 1.6 && kalin - ince >= 2 ? (ince + kalin) / 2 : 1e9;
+    return { dikey: V.map((r) => r.map((t) => t >= esik)), yatay: H.map((r) => r.map((t) => t >= esik)), ince };
+  }
+  function bolgeler(n, m, K) {
+    const p = [...Array(n * m).keys()], bul = (x) => (p[x] === x ? x : (p[x] = bul(p[x])));
+    for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) {
+      if (c + 1 < m && !K.dikey[r][c]) p[bul(r * m + c)] = bul(r * m + c + 1);
+      if (r + 1 < n && !K.yatay[r][c]) p[bul(r * m + c)] = bul((r + 1) * m + c);
+    }
+    const no = new Map(), B = [];
+    for (let r = 0; r < n; r++) { B.push([]); for (let c = 0; c < m; c++) { const k = bul(r * m + c); if (!no.has(k)) no.set(k, no.size); B[r].push(no.get(k)); } }
+    return B;
+  }
+  // tüm hücreleri ve dış şeritleri çözümle
+  function cozumle(C, opt) {
+    opt = opt || {};
+    const D = koyuMaske(C), Z = izgaraBul(C, D, opt.ip);
+    if (!Z) return null;
+    let { X, Y, s } = Z; const ic = Math.max(2, Math.round(s * 0.09));
+    const izin = opt.izin || '0123456789?+-x/';
+    // kenardaki renkli ipucu şeritlerini ayır (Apartmanlar, Çarpmaca, Karalama...)
+    if (opt.disKirp) {
+      // ana tablo kalın çerçeveli: en kalın çizgilerin arasını al
+      const kal = (v, dikey, A0, A1) => { const L = []; for (let k = 0.1; k < 0.95; k += 0.08) { const u = Math.round(A0 + (A1 - A0) * k); let en = 0; for (let e = -Math.round(s * 0.15); e <= s * 0.15; e++) { const x = dikey ? Math.round(v) + e : u, y = dikey ? u : Math.round(v) + e; if (x < 0 || y < 0 || x >= C.w || y >= C.h) continue; if (D[y * C.w + x]) { let t = 0; while (t < s * 0.3 && (dikey ? D[y * C.w + x + t] : D[(y + t) * C.w + x])) t++; en = Math.max(en, t); e += t; } } L.push(en); } L.sort((a, b) => a - b); return L[Math.floor(L.length * 0.3)]; };
+      const kirpU = (V, dikey, A0, A1) => { const T = V.map((v) => kal(v, dikey, A0, A1)), mx = Math.max(...T), i0 = T.findIndex((t) => t >= mx * 0.7), i1 = T.length - 1 - [...T].reverse().findIndex((t) => t >= mx * 0.7); return mx >= 3 && mx >= medyan(T) * 1.6 && i1 - i0 >= 2 && T.filter((t) => t >= mx * 0.7).length < T.length ? V.slice(i0, i1 + 1) : V; };
+      const X2 = kirpU(X, true, Y[0], Y[Y.length - 1]), Y2 = kirpU(Y, false, X[0], X[X.length - 1]); X = X2; Y = Y2;
+    }
+    if (opt.disKirp) for (let tur = 0; tur < 8; tur++) {
+      const renk = (x0, y0, x1, y1) => zemin(C, x0 + (x1 - x0) * 0.2, y0 + (y1 - y0) * 0.2, x1 - (x1 - x0) * 0.2, y1 - (y1 - y0) * 0.2).ad;
+      const sut = (c) => Y.slice(0, -1).map((y, r) => renk(X[c], Y[r], X[c + 1], Y[r + 1])), sat = (r) => X.slice(0, -1).map((x, c) => renk(X[c], Y[r], X[c + 1], Y[r + 1]));
+      const renkli = (L) => L.filter((a) => a !== 'beyaz' && a !== 'mavi' && a !== 'siyah').length >= L.length * 0.75;
+      if (X.length > 3 && renkli(sut(0))) { X = X.slice(1); continue; }
+      if (X.length > 3 && renkli(sut(X.length - 2))) { X = X.slice(0, -1); continue; }
+      if (Y.length > 3 && renkli(sat(0))) { Y = Y.slice(1); continue; }
+      if (Y.length > 3 && renkli(sat(Y.length - 2))) { Y = Y.slice(0, -1); continue; }
+      break;
+    }
+    const n = Y.length - 1, m = X.length - 1, H = [];
+    for (let r = 0; r < n; r++) {
+      H.push([]);
+      for (let c = 0; c < m; c++) {
+        const x0 = X[c], x1 = X[c + 1], y0 = Y[r], y1 = Y[r + 1], z = zemin(C, x0 + (x1 - x0) * 0.2, y0 + (y1 - y0) * 0.2, x1 - (x1 - x0) * 0.2, y1 - (y1 - y0) * 0.2);
+        let koyu = 0, top = 0; for (let y = Math.round(y0 + ic); y < y1 - ic; y += 2) for (let x = Math.round(x0 + ic); x < x1 - ic; x += 2) { top++; if (D[y * C.w + x]) koyu++; }
+        const siyah = koyu / top > 0.55;
+        const yazi = siyah ? [] : yaziOku(C, x0 + ic, y0 + ic, x1 - ic, y1 - ic, izin, { hucre: s, zemin: z, minH: opt.minH });
+        H[r].push({ r, c, renk: siyah ? 'siyah' : z.ad, z, yazi, koyu: koyu / top, x0, y0, x1, y1 });
+      }
+    }
+    return { C, D, X, Y, s, n, m, H, K: kalinKenarlar(C, D, X, Y) };
+  }
+  // ızgaranın dışındaki şerit (ör. üst ipuçları): her sütun/satır için yazılar
+  function serit(A, yan, izin, derin) {
+    const { C, X, Y, s } = A, L = [], d = s * (derin || 1.05), pay = s * 0.08;
+    if (yan === 'ust' || yan === 'alt') for (let c = 0; c < A.m; c++) { const y0 = yan === 'ust' ? Y[0] - d : Y[Y.length - 1] + pay, y1 = yan === 'ust' ? Y[0] - pay : Y[Y.length - 1] + d; L.push(yaziOku(C, X[c] + pay, y0, X[c + 1] - pay, y1, izin, { hucre: s, minH: 0.22 }).sort((a, b) => a.py - b.py)); }
+    else for (let r = 0; r < A.n; r++) { const x0 = yan === 'sol' ? X[0] - d : X[X.length - 1] + pay, x1 = yan === 'sol' ? X[0] - pay : X[X.length - 1] + d; L.push(yaziOku(C, x0, Y[r] + pay, x1, Y[r + 1] - pay, izin, { hucre: s, minH: 0.22 }).sort((a, b) => a.px - b.px)); }
+    return L;
+  }
+  // ızgara dışındaki renkli işaretler (ok): {yon:'sol'|'ust'|'sag'|'alt'|'kose', i}
+  function oklar(A, renkler) {
+    const { C, X, Y, s } = A, M = new Uint8Array(C.w * C.h);
+    const x0 = X[0], x1 = X[X.length - 1], y0 = Y[0], y1 = Y[Y.length - 1], uz = s * 2.2;
+    for (let y = Math.max(0, Math.round(y0 - uz)); y < Math.min(C.h, y1 + uz); y++) for (let x = Math.max(0, Math.round(x0 - uz)); x < Math.min(C.w, x1 + uz); x++) {
+      if (x > x0 - 2 && x < x1 + 2 && y > y0 - 2 && y < y1 + 2) continue;
+      const i = y * C.w + x, mx = Math.max(C.R[i], C.G[i], C.B[i]), doy = mx ? (mx - Math.min(C.R[i], C.G[i], C.B[i])) / mx : 0;
+      if (doy > 0.45 && renkler.includes(renkAdi(C.R[i], C.G[i], C.B[i]))) M[i] = 1;
+    }
+    const { out, L } = bilesenler(M, C.w, C.h, Math.max(8, s * s * 0.012)), R = [];
+    for (const b of out) {
+      // uç: ızgaraya en yakın pikseller
+      let en = 1e9, tx = 0, ty = 0, n = 0;
+      const uzak = (x, y) => Math.max(x0 - x, x - x1, 0) + Math.max(y0 - y, y - y1, 0);
+      for (let y = b.y0; y <= b.y1; y++) for (let x = b.x0; x <= b.x1; x++) { if (L[y * C.w + x] !== b.id) continue; const d = uzak(x, y); if (d < en - 1) { en = d; tx = x; ty = y; n = 1; } else if (Math.abs(d - en) <= 1) { tx += x; ty += y; n++; } }
+      tx /= n; ty /= n;
+      if (en > s * 1.2 || b.w > s * 1.6 || b.h > s * 1.6) continue;
+      const solda = tx < x0, sagda = tx > x1, ustte = ty < y0, altta = ty > y1;
+      const kos = (solda || sagda) && (ustte || altta) || ((solda || sagda) && (ty < y0 + s * 0.3 || ty > y1 - s * 0.3) && Math.abs(b.w - b.h) < 0.35 * Math.max(b.w, b.h));
+      if (kos) R.push({ yon: 'kose', kose: (ty < (y0 + y1) / 2 ? 'u' : 'a') + (tx < (x0 + x1) / 2 ? 'l' : 'r'), b });
+      else if ((solda || sagda) && b.w >= b.h * 1.3) R.push({ yon: solda ? 'sol' : 'sag', i: Math.max(0, Math.min(A.n - 1, Math.floor((ty - y0) / ((y1 - y0) / A.n)))), b });
+      else if ((ustte || altta) && b.h >= b.w * 1.3) R.push({ yon: ustte ? 'ust' : 'alt', i: Math.max(0, Math.min(A.m - 1, Math.floor((tx - x0) / ((x1 - x0) / A.m)))), b });
+    }
+    return R;
+  }
+
+  // ================================================================ noktalı / küme düzenleri
+  function kumeMerkez(V, tol) {
+    const S = V.slice().sort((a, b) => a - b), G = [];
+    for (const v of S) { const g = G[G.length - 1]; if (g && v - g.son <= tol) { g.t += v; g.n++; g.son = v; } else G.push({ t: v, n: 1, son: v }); }
+    return G.map((g) => ({ c: g.t / g.n, n: g.n }));
+  }
+  function parcalar(C, D) {
+    const { out, L } = bilesenler(D, C.w, C.h, 3);
+    return { out, L };
+  }
+  // nokta kafesi: noktaların x / y kümeleri
+  function noktaKafesi(C) {
+    const D = koyuMaske(C), { out, L } = parcalar(C, D);
+    const kare = out.filter((b) => b.w / b.h < 1.5 && b.h / b.w < 1.5 && b.a > 0.55 * b.w * b.h);
+    const s = medyan(kare.map((b) => Math.max(b.w, b.h)));
+    const N = kare.filter((b) => Math.max(b.w, b.h) <= s * 1.6 && Math.max(b.w, b.h) >= s * 0.5);
+    let X = kumeMerkez(N.map((b) => b.cx), s * 1.2), Y = kumeMerkez(N.map((b) => b.cy), s * 1.2);
+    const nx = Math.max(...X.map((g) => g.n)), ny = Math.max(...Y.map((g) => g.n));
+    X = X.filter((g) => g.n >= Math.max(2, ny * 0.25)).map((g) => g.c); Y = Y.filter((g) => g.n >= Math.max(2, nx * 0.25)).map((g) => g.c);
+    // eşit aralıklı en uzun zincir (yazı satırları atılır)
+    const zincir = (V) => { if (V.length < 3) return V; const d = []; for (let i = 1; i < V.length; i++) d.push(V[i] - V[i - 1]); const g = medyan(d); let en = [], cur = [V[0]]; for (let i = 1; i < V.length; i++) { const q = (V[i] - V[i - 1]) / g, r = Math.round(q); if (r >= 1 && r <= 2 && Math.abs(q - r) < 0.25) { if (r === 2) cur.push((V[i] + V[i - 1]) / 2); cur.push(V[i]); } else { if (cur.length > en.length) en = cur; cur = [V[i]]; } } return cur.length > en.length ? cur : en; };
+    X = zincir(X); Y = zincir(Y);
+    return { D, L, out, X, Y, nokta: N, s };
+  }
+
+  // ================================================================ türe göre bulmaca nesnesi
+  const bos = (n, m, v) => [...Array(n)].map(() => Array(m).fill(v));
+  const sayi = (L) => { const t = (L || []).filter((y) => /^\d+$/.test(y.t)); return t.length ? t.map((y) => y.t).join('') : ''; };
+  const kosegen = (A, n, varsay) => {
+    const O = oklar(A, ['sari', 'turuncu', 'kirmizi']).filter((o) => o.yon === 'kose');
+    if (!O.length) return varsay;
+    const k = O[0].kose; return k === 'ul' || k === 'ar' ? [...Array(n)].map((_, i) => [i, i]) : [...Array(n)].map((_, i) => [i, n - 1 - i]);
+  };
+  const SUPHE = []; let SON_A = null, IPUCU = null;
+  const not = (r, c, t) => SUPHE.push({ r, c, t });
+  function hucreSayi(h) {
+    const L = h.yazi.filter((y) => /^\d+$/.test(y.t) && y.h > 0.25);
+    if (!L.length) return '';
+    const y = L.reduce((a, b) => (b.h > a.h ? b : a));
+    if (y.sup) not(h.r, h.c, y.t);
+    return y.t;
+  }
+  const soruMu = (h) => h.renk === 'mavi' || h.yazi.some((y) => y.t.includes('?'));
+  const etiketDuzelt = (t) => t.replace(/^(\d+)[x×X*]$/, '$1x').replace(/^(\d+)[:÷]$/, '$1/');
+
+  function izgaraTuru(tip, C, eski) {
+    const izinler = { abc: '0123456789?ABCDEFGH' };
+    const A = cozumle(C, { ip: IPUCU, izin: izinler[tip], minH: tip === 'kendoku' ? 0.12 : tip === 'islem' ? 0.03 : 0.13, disKirp: ['apartmanlar', 'karalama', 'amiral', 'carpmaca'].includes(tip) });
+    SON_A = A;
+    if (!A) throw new Error('Izgara çizgileri bulunamadı. Kutuyu bulmacanın çevresine daha sıkı çizin ya da fotoğrafı düz çekin.');
+    let { n, m, H } = A;
+    const P = { tip, n, m, secenek: (eski && eski.secenek) || ['', '', '', ''] };
+    const dijit = () => H.map((s) => s.map(hucreSayi));
+    const sorular = () => { const S = []; H.forEach((s) => s.forEach((h) => { if (soruMu(h)) S.push([h.r, h.c]); })); return S; };
+    if (tip === 'sudoku' || tip === 'bolgesel') {
+      P.h = dijit().map((s, r) => s.map((v, c) => (soruMu(H[r][c]) ? '' : v))); P.soru = sorular();
+      const B = bolgeler(n, m, A.K), k = new Set(B.flat()).size;
+      if (tip === 'bolgesel' || k === n) P.bolge = B.map((s) => s.map((x) => x + 1));
+      if (tip === 'sudoku') { const kr = A.K.yatay.findIndex((s) => s.every(Boolean)) + 1, kc = A.K.dikey[0].findIndex(Boolean) + 1; if (kr > 0 && kc > 0) P.kutu = `${kr}x${kc}`; }
+      if (k !== n) not(-1, -1, `${k} bölge bulundu (beklenen ${n}) — kalın çizgileri kontrol edin`);
+    } else if (tip === 'kendoku') {
+      P.h = bos(n, m, ''); P.bolge = bolgeler(n, m, A.K); P.etiket = {}; P.soru = kosegen(A, n, (eski && eski.soru) || []);
+      const ilk = {}; H.forEach((s) => s.forEach((h) => { const b = P.bolge[h.r][h.c]; if (!(b in ilk)) ilk[b] = h; }));
+      for (const b in ilk) { const h = ilk[b], y = h.yazi.filter((t) => t.y < 0.6).sort((a, b2) => a.y - b2.y || a.x - b2.x)[0] || h.yazi[0]; P.etiket[b] = y ? etiketDuzelt(y.t) : ''; if (!y) not(h.r, h.c, 'etiket okunamadı'); else if (y.sup) not(h.r, h.c, y.t); }
+    } else if (tip === 'apartmanlar') {
+      P.h = dijit(); P.ust = serit(A, 'ust').map(sayi); P.alt = serit(A, 'alt').map(sayi); P.sol = serit(A, 'sol').map(sayi); P.sag = serit(A, 'sag').map(sayi);
+      P.soru = kosegen(A, n, (eski && eski.soru) || []);
+    } else if (tip === 'amiral') {
+      P.h = []; P.su = []; P.filo = (eski && eski.filo) || '3,2,2,1,1,1';
+      const sol = serit(A, 'sol').map(sayi), sag = serit(A, 'sag').map(sayi);
+      P.sag = sol.some(Boolean) ? sol : sag; P.ust = serit(A, 'ust').map(sayi);
+      P.gemiSabit = [];
+      H.forEach((s) => s.forEach((h) => { const g = gemiParca(A, h); if (g) P.gemiSabit.push([h.r, h.c, g]); }));
+      P.soru = kosegen(A, n, (eski && eski.soru) || []);
+      not(-1, -1, 'Filo (gemi boyları) okunmaz; ' + P.filo + ' kabul edildi, kitapçıkla karşılaştırın');
+    } else if (tip === 'yildiz') {
+      P.h = []; P.bolge = bolgeler(n, m, A.K).map((s) => s.map((x) => x + 1)); P.yildiz = (eski && eski.yildiz) || 1;
+      P.soru = noktaliYol(A);
+    } else if (tip === 'karalama') {
+      P.h = []; P.ust = serit(A, 'ust', null, 4.2).map((L) => L.filter((y) => /^\d+$/.test(y.t)).map((y) => y.t).join(' ')); P.sol = serit(A, 'sol', null, 4.2).map((L) => L.filter((y) => /^\d+$/.test(y.t)).map((y) => y.t).join(' '));
+      P.soru = kosegen(A, n, (eski && eski.soru) || [...Array(n)].map((_, i) => [i, i]));
+    } else if (tip === 'kakuro') {
+      P.kk = bos(n, m, null); P.h = bos(n, m, ''); P.soru = [];
+      H.forEach((s) => s.forEach((h) => {
+        if (h.renk === 'beyaz' || h.renk === 'mavi' || h.renk === 'sari') { if (h.renk === 'mavi') P.soru.push([h.r, h.c]); return; }
+        const k = { s: '', a: '' };
+        for (const y of h.yazi) { if (!/^\d+$/.test(y.t)) continue; if (y.x > y.y) k.s = y.t; else k.a = y.t; if (y.sup) not(h.r, h.c, y.t); }
+        P.kk[h.r][h.c] = k;
+      }));
+    } else if (tip === 'carpmaca') {
+      const kose = H[0][0].yazi.find((y) => /\d+-\d+/.test(y.t));
+      if (kose || (H[0][1] && H[0][1].renk !== 'beyaz' && H[1][0].renk !== 'beyaz' && n === m)) {
+        P.aralik = kose ? kose.t : (eski && eski.aralik) || ''; P.n = P.m = n - 1;
+        P.ust = H[0].slice(1).map(hucreSayi); P.sol = H.slice(1).map((s) => hucreSayi(s[0]));
+        P.soru = []; H.slice(1).forEach((s) => s.slice(1).forEach((h) => { if (h.renk !== 'beyaz') P.soru.push([h.r - 1, h.c - 1]); }));
+      } else {
+        P.ust = serit(A, 'ust').map(sayi); P.sol = serit(A, 'sol').map(sayi); P.soru = sorular();
+        const ar = yaziOku(C, 0, 0, A.X[0], A.Y[0], '0123456789-', { hucre: A.s }).find((y) => /\d+-\d+/.test(y.t));
+        P.aralik = ar ? ar.t : (eski && eski.aralik) || '1-' + 2 * n;
+      }
+      P.h = []; P.tekrar = !!(eski && eski.tekrar);
+    } else if (tip === 'patika' || tip === 'pentomino') {
+      P.siyah = H.map((s) => s.map((h) => h.renk === 'siyah'));
+      if (tip === 'patika') { const O = oklar(A, ['sari', 'turuncu', 'kirmizi']).filter((o) => o.yon !== 'kose'); P.soru = []; for (const o of O.slice(0, 1)) for (let i = 0; i < (o.yon === 'sol' || o.yon === 'sag' ? m : n); i++) P.soru.push(o.yon === 'sol' || o.yon === 'sag' ? [o.i, i] : [i, o.i]); }
+      else { P.soru = sorular(); P.parcalar = (eski && eski.parcalar) || []; P.ayna = eski && eski.ayna === false ? false : true; }
+    } else if (['numbers', 'colours', 'metaforms'].includes(tip)) {
+      P.n = P.m = n; P.soru = sorular(); P.ipucu = (eski && eski.tip === tip && eski.ipucu) || [];
+      if (tip === 'colours') P.renkler = (eski && eski.renkler) || window.Motor.RENK9.slice();
+      not(-1, -1, 'İpucu desenleri otomatik okunmuyor; ipuçlarını panelden girin');
+    } else if (tip === 'futoshiki') {
+      P.h = dijit(); P.esit = esitlikler(A); P.soru = kosegen(A, n, (eski && eski.soru) || []);
+    } else if (tip === 'islem') {
+      if (n !== 5 || m !== 5) throw new Error('İşlem karesi 5×5 çizgili ızgara olarak bulunamadı (' + n + '×' + m + ').');
+      const op = (h) => { const y = h.yazi.find((t) => /^[+-x/]$/.test(t.t)); if (!y) not(h.r, h.c, 'işaret okunamadı'); return y ? (y.t === 'x' ? '×' : y.t) : '+'; };
+      const T = [0, 2, 4];
+      P.n = 3; P.m = 3; P.h = T.map((r) => T.map((c) => hucreSayi(H[r][c])));
+      P.soru = []; T.forEach((r, i) => T.forEach((c, j) => { if (soruMu(H[r][c])) P.soru.push([i, j]); }));
+      const sag = serit(A, 'sag', null, 1.7).map(sayi), alt = serit(A, 'alt', null, 1.7).map(sayi);
+      P.islem = { so: T.map((r) => [1, 3].map((c) => op(H[r][c]))), uo: T.map((c) => [1, 3].map((r) => op(H[r][c]))), sat: T.map((r) => sag[r]), sut: T.map((c) => alt[c]) };
+    } else throw new Error('Bu tür için otomatik okuma yok.');
+    return P;
+  }
+  // gemi parçası biçimi
+  function gemiParca(A, h) {
+    const { C } = A, x0 = Math.round(h.x0 + A.s * 0.08), y0 = Math.round(h.y0 + A.s * 0.08), x1 = Math.round(h.x1 - A.s * 0.08), y1 = Math.round(h.y1 - A.s * 0.08);
+    const M = []; let n = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = y * C.w + x, r = renkAdi(C.R[i], C.G[i], C.B[i]); const mx = Math.max(C.R[i], C.G[i], C.B[i]), doy = mx ? (mx - Math.min(C.R[i], C.G[i], C.B[i])) / mx : 0; const k = ((r === 'turuncu' || r === 'kirmizi' || r === 'pembe') && doy > 0.35 && C.Y[i] < 215) || r === 'siyah'; M.push(k); if (k) n++; }
+    const w = x1 - x0, hh = y1 - y0; if (n < w * hh * 0.2) return null;
+    let bx0 = w, by0 = hh, bx1 = 0, by1 = 0; M.forEach((k, i) => { if (!k) return; const x = i % w, y = (i - x) / w; bx0 = Math.min(bx0, x); bx1 = Math.max(bx1, x); by0 = Math.min(by0, y); by1 = Math.max(by1, y); });
+    const bw = bx1 - bx0 + 1, bh = by1 - by0 + 1, dol = n / (bw * bh);
+    if (bw < w * 0.4 || bh < hh * 0.4 || Math.abs((bx0 + bx1) / 2 - w / 2) > w * 0.2 || Math.abs((by0 + by1) / 2 - hh / 2) > hh * 0.2) return null; // ok ucu vb.
+    const kose = (cx, cy) => { let t = 0, a = 0; const r = Math.max(2, Math.round(Math.min(bw, bh) * 0.18)); for (let y = cy; y < cy + r; y++) for (let x = cx; x < cx + r; x++) { a++; if (M[(by0 + Math.min(bh - 1, y)) * w + bx0 + Math.min(bw - 1, x)]) t++; } return t / a; };
+    const r2 = Math.max(2, Math.round(Math.min(bw, bh) * 0.18));
+    const ul = kose(0, 0), ur = kose(bw - r2, 0), ll = kose(0, bh - r2), lr = kose(bw - r2, bh - r2);
+    const dolu = (v) => v > 0.75;
+    if (dol > 0.9 && [ul, ur, ll, lr].every(dolu)) return 'orta';
+    if (![ul, ur, ll, lr].some(dolu)) return 'tek';
+    if (dolu(ul) && dolu(ur) && !dolu(ll) && !dolu(lr)) return 'yukari';
+    if (!dolu(ul) && !dolu(ur) && dolu(ll) && dolu(lr)) return 'asagi';
+    if (dolu(ul) && dolu(ll) && !dolu(ur) && !dolu(lr)) return 'sol';
+    if (!dolu(ul) && !dolu(ll) && dolu(ur) && dolu(lr)) return 'sag';
+    return 'orta';
+  }
+  // noktalı yolun geçtiği hücreler (Yıldız Savaşları)
+  function noktaliYol(A) {
+    const S = [];
+    for (const s of A.H) for (const h of s) {
+      const { C, D } = A, x0 = Math.round(h.x0 + A.s * 0.12), y0 = Math.round(h.y0 + A.s * 0.12), x1 = Math.round(h.x1 - A.s * 0.12), y1 = Math.round(h.y1 - A.s * 0.12), w = x1 - x0, hh = y1 - y0;
+      const M = new Uint8Array(w * hh); for (let y = 0; y < hh; y++) for (let x = 0; x < w; x++) M[y * w + x] = D[(y0 + y) * C.w + x0 + x];
+      const { out } = bilesenler(M, w, hh, 2);
+      const nokta = out.filter((b) => b.w < A.s * 0.14 && b.h < A.s * 0.14 && b.w / b.h < 2.2 && b.h / b.w < 2.2);
+      if (nokta.length >= 2) S.push([h.r, h.c]);
+    }
+    return S;
+  }
+  // Futoshiki: hücreler arasındaki < > işaretleri (çizgili ızgara ise kenar ortalarına bakılır)
+  function esitlikler(A) {
+    const E = [], { C, D, X, Y, s } = A;
+    const isaret = (cx, cy, dikey) => {
+      const r = Math.round(s * 0.22), x0 = Math.round(cx - r), y0 = Math.round(cy - r), w = 2 * r, M = new Uint8Array(w * w);
+      for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) { const xx = x0 + x, yy = y0 + y; if (xx >= 0 && yy >= 0 && xx < C.w && yy < C.h) M[y * w + x] = D[yy * C.w + xx]; }
+      const { out } = bilesenler(M, w, w, 4); const b = out.filter((q) => q.w < w * 0.95 && q.h < w * 0.95 && q.w > 2 && q.h > 2).sort((p, q) => q.a - p.a)[0];
+      if (!b) return null;
+      // ucun yönü: dar taraf
+      const yay = (a0, a1) => { let mn = 1e9, mx = -1e9; for (let y = b.y0; y <= b.y1; y++) for (let x = b.x0; x <= b.x1; x++) { if (!M[y * w + x]) continue; const u = dikey ? y : x, v = dikey ? x : y; const k = dikey ? (u - b.y0) / b.h : (u - b.x0) / b.w; if (k >= a0 && k <= a1) { mn = Math.min(mn, v); mx = Math.max(mx, v); } } return mx - mn; };
+      const bas = yay(0, 0.25), son = yay(0.75, 1);
+      if (Math.abs(bas - son) < 2) return null;
+      return dikey ? (bas < son ? '^' : 'v') : bas < son ? '<' : '>';
+    };
+    for (let r = 0; r < A.n; r++) for (let c = 0; c < A.m; c++) {
+      if (c + 1 < A.m) { const b = isaret(X[c + 1], (Y[r] + Y[r + 1]) / 2, false); if (b) E.push({ r, c, yon: 's', b }); }
+      if (r + 1 < A.n) { const b = isaret((X[c] + X[c + 1]) / 2, Y[r + 1], true); if (b) E.push({ r, c, yon: 'a', b }); }
+    }
+    return E;
+  }
+  // Pentomino: ızgara dışındaki renkli parçalar → harf + renk
+  function pentoParcalar(A) {
+    const { C, X, Y, cs } = A, M = new Uint8Array(C.w * C.h);
+    for (let y = 0; y < C.h; y++) for (let x = 0; x < C.w; x++) {
+      if (x > X[0] - 3 && x < X[X.length - 1] + 3 && y > Y[0] - 3 && y < Y[Y.length - 1] + 3) continue;
+      const i = y * C.w + x, mx = Math.max(C.R[i], C.G[i], C.B[i]), doy = mx ? (mx - Math.min(C.R[i], C.G[i], C.B[i])) / mx : 0;
+      if (doy > 0.2 && C.Y[i] < 240) M[i] = 1;
+    }
+    const { out, L } = bilesenler(M, C.w, C.h, 12), P = [];
+    for (const b of out) {
+      const q = Math.sqrt(b.a / 5); if (q < cs * 0.2 || q > cs * 1.2) continue;
+      const R = Math.round(b.h / q), Cc = Math.round(b.w / q); if (R < 1 || Cc < 1 || R > 5 || Cc > 5 || R * Cc < 5) continue;
+      const H = []; let r0 = 0, g0 = 0, b0 = 0, n = 0;
+      for (let r = 0; r < R; r++) for (let c = 0; c < Cc; c++) {
+        let t = 0, k = 0; const cx0 = b.x0 + (c + 0.25) * b.w / Cc, cy0 = b.y0 + (r + 0.25) * b.h / R;
+        for (let y = Math.round(cy0); y < cy0 + b.h / R * 0.5; y++) for (let x = Math.round(cx0); x < cx0 + b.w / Cc * 0.5; x++) { k++; const i = y * C.w + x; if (L[i] === b.id) { t++; r0 += C.R[i]; g0 += C.G[i]; b0 += C.B[i]; n++; } }
+        if (t > k * 0.5) H.push([r, c]);
+      }
+      if (H.length !== 5) continue;
+      const harf = pentoHarf(H);
+      P.push({ harf: harf || '', ad: renkIsim(r0 / n, g0 / n, b0 / n), sekil: harf ? undefined : sekilYaz(H), y: b.y0, x: b.x0 });
+    }
+    return P.length ? P.sort((a, b) => a.y - b.y || a.x - b.x).map(({ harf, ad, sekil }) => (sekil ? { harf, ad, sekil } : { harf, ad })) : null;
+  }
+  const sekilYaz = (H) => { const R = Math.max(...H.map((x) => x[0])) + 1, C = Math.max(...H.map((x) => x[1])) + 1; return [...Array(R)].map((_, r) => [...Array(C)].map((_, c) => (H.some(([a, b]) => a === r && b === c) ? '#' : '.')).join('')).join('/'); };
+  function pentoHarf(H) {
+    if (H.length !== 5 || !window.Motor) return null;
+    const norm = (L) => { const r0 = Math.min(...L.map((x) => x[0])), c0 = Math.min(...L.map((x) => x[1])); return JSON.stringify(L.map(([r, c]) => [r - r0, c - c0]).sort((a, b) => a[0] - b[0] || a[1] - b[1])); };
+    const hedef = norm(H);
+    for (const [h, S] of Object.entries(window.Motor.PENTO)) { let L = S; for (let a = 0; a < 2; a++) { for (let k = 0; k < 4; k++) { if (norm(L) === hedef) return h; L = L.map(([r, c]) => [c, -r]); } L = S.map(([r, c]) => [r, -c]); } }
+    return null;
+  }
+  const RENKLER = { 'kırmızı': [208, 18, 27], 'mavi': [30, 160, 230], 'açık mavi': [166, 216, 245], 'lacivert': [43, 42, 122], 'sarı': [247, 217, 23], 'turuncu': [240, 125, 0], 'yeşil': [18, 146, 63], 'koyu yeşil': [63, 143, 122], 'açık yeşil': [168, 200, 15], 'pembe': [244, 176, 190], 'koyu pembe': [228, 77, 107], 'fuşya': [230, 0, 126], 'mor': [155, 27, 133], 'kahverengi': [139, 90, 43], 'gri': [163, 163, 163] };
+  const renkIsim = (r, g, b) => Object.entries(RENKLER).reduce((a, [k, [R, G, B]]) => { const d = (r - R) ** 2 + (g - G) ** 2 + (b - B) ** 2; return d < a[1] ? [k, d] : a; }, ['', 1e12])[0];
+
+  // Çit / ABC: noktalı ızgara
+  function noktaTuru(tip, C, eski) {
+    const K = noktaKafesi(C);
+    if (K.X.length < 3 || K.Y.length < 3) throw new Error('Nokta ızgarası bulunamadı.');
+    SON_A = { X: K.X, Y: K.Y, s: K.s };
+    const { X, Y } = K, sx = (X[X.length - 1] - X[0]) / (X.length - 1), sy = (Y[Y.length - 1] - Y[0]) / (Y.length - 1), s = (sx + sy) / 2;
+    const P = { tip, secenek: (eski && eski.secenek) || ['', '', '', ''] };
+    if (tip === 'cit') {
+      P.n = Y.length - 1; P.m = X.length - 1; P.h = bos(P.n, P.m, '');
+      for (let r = 0; r < P.n; r++) for (let c = 0; c < P.m; c++) {
+        const y = yaziOku(C, X[c] + s * 0.18, Y[r] + s * 0.18, X[c + 1] - s * 0.18, Y[r + 1] - s * 0.18, '0123', { hucre: s, minH: 0.2 });
+        const d = y.filter((t) => /^[0-3]$/.test(t.t))[0]; if (d) { P.h[r][c] = d.t; if (d.sup) not(r, c, d.t); }
+      }
+      P.soru = [];
+    } else {
+      P.n = Y.length; P.m = X.length; P.h = bos(P.n, P.m, ''); P.soru = [];
+      for (let r = 0; r < P.n; r++) for (let c = 0; c < P.m; c++) {
+        const x0 = X[c] - s * 0.45, y0 = Y[r] - s * 0.45, x1 = X[c] + s * 0.45, y1 = Y[r] + s * 0.45;
+        let sari = 0, top = 0; for (let y = Math.round(y0); y < y1; y += 2) for (let x = Math.round(x0); x < x1; x += 2) { if (x < 0 || y < 0 || x >= C.w || y >= C.h) continue; top++; const i = y * C.w + x, mx = Math.max(C.R[i], C.G[i], C.B[i]); if (mx && (mx - Math.min(C.R[i], C.G[i], C.B[i])) / mx > 0.55 && ['sari', 'turuncu'].includes(renkAdi(C.R[i], C.G[i], C.B[i]))) sari++; }
+        if (sari > top * 0.1) { P.soru.push([r, c]); continue; }
+        let koyu = 0, say = 0; for (let y = Math.round(y0); y < y1; y++) for (let x = Math.round(x0); x < x1; x++) { if (x < 0 || y < 0 || x >= C.w || y >= C.h) continue; say++; if (C.Y[y * C.w + x] < 120) koyu++; }
+        const y = yaziOku(C, x0 + s * 0.1, y0 + s * 0.1, x1 - s * 0.1, y1 - s * 0.1, 'ABCDEFGH•', { hucre: s * 0.8, minH: 0.2 });
+        const d = y.filter((t) => /^[A-H]$/.test(t.t))[0]; if (d) { P.h[r][c] = d.t; if (d.sup) not(r, c, d.t); }
+      }
+    }
+    return P;
+  }
+  // Sihirli Piramit: daireler
+  function piramitTuru(C, eski) {
+    const D = koyuMaske(C), { out } = bilesenler(D, C.w, C.h, 6);
+    const aday = out.filter((q) => q.h > 8 && q.h < C.h * 0.15 && q.w < q.h * 1.2 && q.w > q.h * 0.2);
+    const dh = medyan(aday.map((q) => q.h));
+    const Y = yaziOku(C, 0, 0, C.w, C.h, '0123456789', { hucre: dh * 2.6, minH: 0.3 }).filter((t) => /^[0-9]$/.test(t.t) && t.h * dh * 2.6 > dh * 0.7);
+    const sat = kumeMerkez(Y.map((t) => t.py), dh * 0.6).map((g) => Y.filter((t) => Math.abs(t.py - g.c) < dh * 0.6).sort((p, q) => p.px - q.px));
+    // 1, 2, 3, ... sayılı ardışık satırlar
+    let en = [];
+    for (let i = 0; i < sat.length; i++) { const L = []; for (let j = i; j < sat.length && sat[j].length === j - i + 1; j++) L.push(sat[j]); if (L.length > en.length) en = L; }
+    const P = { tip: 'piramit', satirlar: en.map((L) => L.map((t) => t.t).join(' ')), ok: [], secenek: (eski && eski.secenek) || ['', '', '', ''] };
+    en.forEach((L, r) => {
+      L.forEach((t, c) => { if (t.sup) not(r, c, t.t); });
+      const y = L[0].py, x1 = Math.round(L[0].px - dh * 1.2); let k = 0;
+      for (let yy = Math.round(y - dh * 0.6); yy < y + dh * 0.6; yy++) for (let x = Math.max(0, Math.round(x1 - dh * 5)); x < x1; x++) { if (yy < 0 || yy >= C.h) continue; const i = yy * C.w + x; if (renkAdi(C.R[i], C.G[i], C.B[i]) === 'kirmizi') k++; }
+      if (k > dh * dh * 0.3) P.ok.push(r);
+    });
+    P.n = P.satirlar.length; P.m = 1;
+    if (P.n < 2) throw new Error('Piramit rakamları bulunamadı. (' + Math.round(dh) + ' ' + Y.length + ' ' + sat.map((L) => L.length).join(',') + ')');
+    return P;
+  }
+
+  // Futoshiki: ayrık kutular + aralarında < > ^ v
+  function futoshikiTuru(C, eski) {
+    const D = koyuMaske(C), { out, L } = bilesenler(D, C.w, C.h, 20);
+    let K = out.filter((b) => b.w > 12 && b.w < C.w * 0.3 && b.w / b.h > 0.8 && b.h / b.w > 0.8 && b.a < b.w * b.h * 0.45);
+    const s = medyan(K.map((b) => b.w)); K = K.filter((b) => b.w > s * 0.8 && b.w < s * 1.25);
+    const sx = kumeMerkez(K.map((b) => b.cx), s * 0.5).filter((g) => g.n >= 2).map((g) => g.c), sy = kumeMerkez(K.map((b) => b.cy), s * 0.5).filter((g) => g.n >= 2).map((g) => g.c);
+    const n = sy.length, m = sx.length;
+    if (n < 3 || m < 3) throw new Error('Futoshiki kutuları bulunamadı.');
+    const kutu = bos(n, m, null);
+    for (const b of K) { const c = sx.findIndex((x) => Math.abs(x - b.cx) < s * 0.5), r = sy.findIndex((y) => Math.abs(y - b.cy) < s * 0.5); if (r >= 0 && c >= 0) kutu[r][c] = b; }
+    const P = { tip: 'futoshiki', n, m, h: bos(n, m, ''), esit: [], secenek: (eski && eski.secenek) || ['', '', '', ''] };
+    const soruR = [];
+    for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) {
+      const b = kutu[r][c]; if (!b) { not(r, c, 'kutu bulunamadı'); continue; }
+      const ic = s * 0.15, z = zemin(C, b.x0 + ic, b.y0 + ic, b.x1 - ic, b.y1 - ic);
+      if (z.ad === 'mavi' || z.ad === 'yesil' || z.ad === 'sari') soruR.push([r, c]);
+      const y = yaziOku(C, b.x0 + ic, b.y0 + ic, b.x1 - ic, b.y1 - ic, '0123456789', { hucre: s, zemin: z, minH: 0.3 }).filter((t) => /^[0-9]+$/.test(t.t));
+      if (y[0]) { P.h[r][c] = y[0].t; if (y[0].sup) not(r, c, y[0].t); }
+    }
+    const isaret = (x0, y0, x1, y1, dikey) => {
+      x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+      const w = x1 - x0, h = y1 - y0; if (w < 3 || h < 3) return null;
+      const M = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) M[y * w + x] = D[(y0 + y) * C.w + x0 + x];
+      const { out: O } = bilesenler(M, w, h, 4); const b = O.filter((q) => q.x0 > 0 && q.y0 > 0 && q.x1 < w - 1 && q.y1 < h - 1 && q.w > 2 && q.h > 2).sort((p, q) => q.a - p.a)[0];
+      if (!b) return null;
+      const yay = (a0, a1) => { let mn = 1e9, mx = -1e9; for (let y = b.y0; y <= b.y1; y++) for (let x = b.x0; x <= b.x1; x++) { if (!M[y * w + x]) continue; const u = dikey ? y : x, v = dikey ? x : y, k = dikey ? (u - b.y0) / b.h : (u - b.x0) / b.w; if (k >= a0 && k <= a1) { mn = Math.min(mn, v); mx = Math.max(mx, v); } } return mx - mn; };
+      const bas = yay(0, 0.2), son = yay(0.8, 1);
+      if (Math.abs(bas - son) < 2) return null;
+      return dikey ? (bas < son ? '^' : 'v') : bas < son ? '<' : '>';
+    };
+    for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) {
+      const a = kutu[r][c]; if (!a) continue;
+      const sag = c + 1 < m && kutu[r][c + 1], alt = r + 1 < n && kutu[r + 1][c];
+      if (sag) { const e = isaret(a.x1 + 1, a.y0, sag.x0 - 1, a.y1, false); if (e) P.esit.push({ r, c, yon: 's', b: e }); }
+      if (alt) { const e = isaret(a.x0, a.y1 + 1, a.x1, alt.y0 - 1, true); if (e) P.esit.push({ r, c, yon: 'a', b: e }); }
+    }
+    // köşe okları → köşegen; yoksa renkli kutular
+    const ad = (sx[m - 1] - sx[0]) / (m - 1), X = [...Array(m + 1)].map((_, i) => sx[0] - ad / 2 + i * ad), Y = [...Array(n + 1)].map((_, i) => sy[0] - ad / 2 + i * ad);
+    P.soru = kosegen({ C, X, Y, s: ad * 1.6, n, m }, n, soruR.length ? soruR : (eski && eski.soru) || []);
+    return P;
+  }
+
+  // ================================================================ dış arayüz
+  const NOKTA = ['cit', 'abc'];
+  function oku(I, kutu, tip, eski, pay) {
+    SUPHE.length = 0;
+    const K = kutu.kose || (() => { const p = pay == null ? (tip === 'islem' ? 0.34 : kutu.tur === 'grup' ? 0.22 : 0.16) : pay, w = kutu.x1 - kutu.x0, h = kutu.y1 - kutu.y0, px = w * p, py = h * p; return [[kutu.x0 - px, kutu.y0 - py], [kutu.x1 + px, kutu.y0 - py], [kutu.x1 + px, kutu.y1 + py], [kutu.x0 - px, kutu.y1 + py]]; })();
+    const gen = Math.hypot(K[1][0] - K[0][0], K[1][1] - K[0][1]), yuk = Math.hypot(K[3][0] - K[0][0], K[3][1] - K[0][1]), k = Math.max(1, Math.min(3, 900 / Math.max(gen, yuk)));
+    IPUCU = null;
+    if (!kutu.kose && kutu.tur === 'cizgi') { const p = pay == null ? (tip === 'islem' ? 0.34 : 0.16) : pay, W = Math.round(gen * k), H = Math.round(yuk * k); IPUCU = { x0: (W * p) / (1 + 2 * p), x1: (W * (1 + p)) / (1 + 2 * p), y0: (H * p) / (1 + 2 * p), y1: (H * (1 + p)) / (1 + 2 * p) }; }
+    const C = kirp(I, K.map(([x, y]) => [Math.max(0, Math.min(I.w - 1, x)), Math.max(0, Math.min(I.h - 1, y))]), Math.round(gen * k), Math.round(yuk * k));
+    const P = tip === 'piramit' ? piramitTuru(C, eski) : tip === 'futoshiki' ? futoshikiTuru(C, eski) : NOKTA.includes(tip) ? noktaTuru(tip, C, eski) : izgaraTuru(tip, C, eski);
+    if (tip === 'pentomino' && !kutu.kose) {
+      const w = kutu.x1 - kutu.x0, h = kutu.y1 - kutu.y0, bx0 = Math.max(0, kutu.x0 - w * 0.3), by0 = Math.max(0, kutu.y0 - h * 0.35), bx1 = Math.min(I.w, kutu.x1 + w * 1.4), by1 = Math.min(I.h, kutu.y1 + h * 0.35);
+      const C2 = kirp(I, [[bx0, by0], [bx1, by0], [bx1, by1], [bx0, by1]], Math.round(bx1 - bx0), Math.round(by1 - by0));
+      const pp = pentoParcalar({ C: C2, X: [kutu.x0 - bx0, kutu.x1 - bx0], Y: [kutu.y0 - by0, kutu.y1 - by0], cs: w / Math.max(P.m || 5, 1) });
+      if (pp) P.parcalar = pp; else not(-1, -1, 'Parçalar okunamadı; panelden girin');
+    }
+    return { P, supheli: SUPHE.slice(), kirpik: C, kafes: SON_A && { X: SON_A.X, Y: SON_A.Y, s: SON_A.s } };
+  }
+  window.Okuyucu = { resimden, veriden, adaylar, oku, sablonlar, kirp, _: { pentoParcalar, renkAdi, tepeler, kafes, cozumle, koyuMaske, izgaraBul, kalinKenarlar, bilesenler, kosuMaske, kucult } };
+})();
+
+</script>
+<script>
+// okuyucu_arayuz.js — "Fotoğraf / PDF'ten oku" penceresi
+(function () {
+  'use strict';
+  const $ = (s, k) => (k || document).querySelector(s);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+  let pdf = null, sayfa = 1, I = null, resim = null, adaylar = [], kip = 'tikla', koseler = [], surukle = null, olcek = 1;
+
+  const stil = document.createElement('style');
+  stil.textContent = `
+  #okuPencere { position:fixed; inset:0; background:rgba(20,24,31,.55); z-index:50; display:flex; align-items:flex-start; justify-content:center; padding:18px; overflow:auto; }
+  #okuPencere.gizle { display:none; }
+  #okuKutu { background:#fff; border-radius:12px; width:min(1100px,100%); padding:16px 18px; box-shadow:0 10px 40px rgba(0,0,0,.25); }
+  #okuKutu h3 { margin:0 0 6px; font-size:18px; }
+  #okuUst { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; }
+  #okuUst select, #okuUst button { font:inherit; padding:7px 10px; border-radius:7px; border:1px solid #c5cbd3; background:#fff; }
+  #okuUst .kip button.secili { background:#1f5fbf; color:#fff; border-color:#1f5fbf; }
+  #okuSahne { position:relative; border:1px dashed #c5cbd3; border-radius:8px; min-height:220px; display:flex; align-items:center; justify-content:center; background:#f8f9fb; overflow:auto; max-height:72vh; }
+  #okuSahne canvas { display:block; cursor:crosshair; max-width:none; }
+  #okuDurum { margin:8px 0; font-size:14px; min-height:20px; }
+  #okuDurum.hata { color:#c62f2f; }
+  #okunanKutu { margin-top:10px; }
+  #okunanKutu img { max-width:320px; max-height:320px; border:1px solid #d9dde3; border-radius:6px; }
+  .okuNot { background:#fff8e6; border:1px solid #f0c36d; border-radius:8px; padding:10px 14px; margin:0 0 12px; line-height:1.5; }
+  `;
+  document.head.appendChild(stil);
+
+  const pen = document.createElement('div');
+  pen.id = 'okuPencere'; pen.className = 'gizle';
+  pen.innerHTML = `<div id="okuKutu">
+    <div style="display:flex;justify-content:space-between;align-items:center"><h3>Fotoğraf veya PDF'ten oku</h3><button id="okuKapat" title="Kapat" style="font-size:20px;border:0;background:none;cursor:pointer">✕</button></div>
+    <div class="ipucu">PDF, fotoğraf ya da ekran görüntüsü seçin (ya da buraya sürükleyin / Ctrl+V ile yapıştırın). Program sayfadaki bulmacaları mavi kutuyla gösterir: okumak istediğinize tıklayın. Bulamadıysa "Kutu çiz" ile bulmacanın çevresini çizin; eğik çekilmiş fotoğrafta "4 köşe" ile ızgaranın dört köşesine sırayla tıklayın.</div>
+    <div id="okuUst">
+      <input type="file" id="okuDosya" accept="image/*,application/pdf">
+      <label>Tür <select id="okuTur"></select></label>
+      <span id="okuSayfa" style="display:none"><button id="okuOnce">◀</button> <span id="okuSayfaNo"></span> <button id="okuSonra">▶</button></span>
+      <span class="kip"><button data-kip="tikla" class="secili">Bulmacaya tıkla</button> <button data-kip="kutu">Kutu çiz</button> <button data-kip="kose">4 köşe</button></span>
+    </div>
+    <div id="okuDurum"></div>
+    <div id="okuSahne"><div class="ipucu">Henüz dosya seçilmedi.</div></div>
+  </div>`;
+  document.body.appendChild(pen);
+
+  const durum = (t, hata) => { const d = $('#okuDurum'); d.textContent = t; d.className = hata ? 'hata' : ''; };
+  function ac() {
+    const T = $('#okuTur'); T.innerHTML = $('#tur').innerHTML; T.value = $('#tur').value;
+    pen.classList.remove('gizle');
+  }
+  $('#okuKapat').onclick = () => pen.classList.add('gizle');
+  pen.addEventListener('click', (e) => { if (e.target === pen) pen.classList.add('gizle'); });
+  pen.querySelectorAll('[data-kip]').forEach((b) => { b.onclick = () => { kip = b.dataset.kip; koseler = []; pen.querySelectorAll('[data-kip]').forEach((x) => x.classList.toggle('secili', x === b)); ciz(); durum(kip === 'kose' ? 'Izgaranın köşelerine sırayla tıklayın: sol üst, sağ üst, sağ alt, sol alt.' : kip === 'kutu' ? 'Bulmacanın çevresine fareyle kutu çizin.' : 'Okumak istediğiniz bulmacaya tıklayın.'); }; });
+
+  // ---------------------------------------------------------------- dosya yükleme
+  function pdfYukle() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    return new Promise((ok, red) => {
+      const s = document.createElement('script'); s.src = PDFJS + 'pdf.min.js';
+      s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.js'; ok(window.pdfjsLib); };
+      s.onerror = () => red(new Error('PDF okuyucu yüklenemedi (internet gerekir). PDF sayfasının ekran görüntüsünü alıp resim olarak verebilirsiniz.'));
+      document.head.appendChild(s);
+    });
+  }
+  async function dosyaAc(f) {
+    if (!f) return;
+    ac(); pdf = null; $('#okuSayfa').style.display = 'none';
+    try {
+      if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '')) {
+        durum('PDF açılıyor…');
+        const lib = await pdfYukle();
+        pdf = await lib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+        sayfa = 1; $('#okuSayfa').style.display = '';
+        await sayfaGoster();
+      } else {
+        durum('Resim açılıyor…');
+        const url = URL.createObjectURL(f), im = new Image(); im.src = url; await im.decode();
+        await resimKur(im); URL.revokeObjectURL(url);
+      }
+    } catch (e) { durum(e.message || String(e), true); }
+  }
+  async function sayfaGoster() {
+    $('#okuSayfaNo').textContent = `Sayfa ${sayfa} / ${pdf.numPages}`;
+    durum('Sayfa hazırlanıyor…');
+    const p = await pdf.getPage(sayfa), v0 = p.getViewport({ scale: 1 }), k = 2400 / Math.max(v0.width, v0.height), v = p.getViewport({ scale: k });
+    const c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    await p.render({ canvasContext: x, viewport: v }).promise;
+    await resimKur(c);
+  }
+  $('#okuOnce').onclick = () => { if (pdf && sayfa > 1) { sayfa--; sayfaGoster(); } };
+  $('#okuSonra').onclick = () => { if (pdf && sayfa < pdf.numPages) { sayfa++; sayfaGoster(); } };
+  async function resimKur(kaynak) {
+    resim = kaynak; koseler = [];
+    await new Promise((r) => setTimeout(r, 20));
+    I = Okuyucu.resimden(kaynak);
+    durum('Bulmacalar aranıyor…'); await new Promise((r) => setTimeout(r, 20));
+    adaylar = Okuyucu.adaylar(I);
+    const sah = $('#okuSahne'), c = document.createElement('canvas');
+    olcek = Math.min(1, (sah.clientWidth - 4) / I.w, Math.max(0.3, (window.innerHeight * 0.68) / I.h)); c.width = Math.round(I.w * olcek); c.height = Math.round(I.h * olcek);
+    sah.innerHTML = ''; sah.appendChild(c); sah.style.display = 'block';
+    olaylar(c); ciz();
+    if (adaylar.length === 1) { oku(adaylar[0]); return; }
+    durum(adaylar.length ? `Sayfada ${adaylar.length} bulmaca adayı bulundu (mavi kutular). Okumak istediğinize tıklayın.` : 'Bulmaca bulunamadı. "Kutu çiz" ile bulmacanın çevresini çizin.');
+  }
+  $('#okuDosya').onchange = (e) => { dosyaAc(e.target.files[0]); e.target.value = ''; };
+  pen.addEventListener('dragover', (e) => { e.preventDefault(); });
+  pen.addEventListener('drop', (e) => { e.preventDefault(); dosyaAc(e.dataTransfer.files[0]); });
+  document.addEventListener('paste', (e) => {
+    const it = [...(e.clipboardData ? e.clipboardData.items : [])].find((x) => x.type.startsWith('image/'));
+    if (it) { e.preventDefault(); dosyaAc(it.getAsFile()); }
+  });
+
+  // ---------------------------------------------------------------- çizim ve fare
+  function ciz(kutuGecici) {
+    const c = $('#okuSahne canvas'); if (!c || !resim) return;
+    const x = c.getContext('2d'); x.drawImage(resim, 0, 0, c.width, c.height);
+    x.lineWidth = 2;
+    adaylar.forEach((a, i) => {
+      x.strokeStyle = '#1f5fbf'; x.fillStyle = 'rgba(31,95,191,0.08)';
+      const r = [a.x0 * olcek, a.y0 * olcek, (a.x1 - a.x0) * olcek, (a.y1 - a.y0) * olcek];
+      x.fillRect(...r); x.strokeRect(...r);
+      x.fillStyle = '#1f5fbf'; x.fillRect(r[0], r[1] - 18, 22, 18); x.fillStyle = '#fff'; x.font = 'bold 13px Segoe UI, sans-serif'; x.fillText(String(i + 1), r[0] + 6, r[1] - 4);
+    });
+    if (kutuGecici) { x.strokeStyle = '#c62f2f'; x.setLineDash([6, 4]); x.strokeRect(kutuGecici[0], kutuGecici[1], kutuGecici[2] - kutuGecici[0], kutuGecici[3] - kutuGecici[1]); x.setLineDash([]); }
+    if (koseler.length) { x.fillStyle = '#c62f2f'; x.strokeStyle = '#c62f2f'; x.beginPath(); koseler.forEach(([a, b], i) => { x.lineTo(a * olcek, b * olcek); }); x.stroke(); koseler.forEach(([a, b]) => { x.beginPath(); x.arc(a * olcek, b * olcek, 5, 0, 7); x.fill(); }); }
+  }
+  function olaylar(c) {
+    const yer = (e) => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) * (c.width / r.width), (e.clientY - r.top) * (c.height / r.height)]; };
+    c.onpointerdown = (e) => {
+      const [x, y] = yer(e);
+      if (kip === 'kutu') { surukle = [x, y, x, y]; c.setPointerCapture(e.pointerId); return; }
+      if (kip === 'kose') {
+        koseler.push([x / olcek, y / olcek]); ciz();
+        if (koseler.length === 4) { const K = koseler; koseler = []; oku({ kose: genislet(K, 0.1) }); }
+        return;
+      }
+      const a = adaylar.filter((k) => x / olcek >= k.x0 && x / olcek <= k.x1 && y / olcek >= k.y0 && y / olcek <= k.y1).sort((p, q) => (p.x1 - p.x0) * (p.y1 - p.y0) - (q.x1 - q.x0) * (q.y1 - q.y0))[0];
+      if (a) oku(a); else durum('Burada bulmaca adayı yok. "Kutu çiz" ile kendiniz seçebilirsiniz.');
+    };
+    c.onpointermove = (e) => { if (!surukle) return; const [x, y] = yer(e); surukle[2] = x; surukle[3] = y; ciz([Math.min(surukle[0], x), Math.min(surukle[1], y), Math.max(surukle[0], x), Math.max(surukle[1], y)]); };
+    c.onpointerup = () => {
+      if (!surukle) return; const [a, b, x, y] = surukle; surukle = null;
+      if (Math.abs(x - a) < 15 || Math.abs(y - b) < 15) { ciz(); return; }
+      oku({ x0: Math.min(a, x) / olcek, y0: Math.min(b, y) / olcek, x1: Math.max(a, x) / olcek, y1: Math.max(b, y) / olcek }, 0.04);
+    };
+  }
+  // köşe dörtgenini merkezden dışa doğru büyüt (dış ipuçları da girsin)
+  const genislet = (K, k) => { const cx = K.reduce((t, p) => t + p[0], 0) / 4, cy = K.reduce((t, p) => t + p[1], 0) / 4; return K.map(([x, y]) => [cx + (x - cx) * (1 + 2 * k), cy + (y - cy) * (1 + 2 * k)]); };
+
+  // ---------------------------------------------------------------- okuma
+  function oku(kutu, pay) {
+    const tip = $('#okuTur').value;
+    durum('Okunuyor…');
+    setTimeout(() => {
+      let r;
+      try { r = Okuyucu.oku(I, kutu, tip, window.CozucuArayuz.al(), pay); }
+      catch (e) { durum('Okunamadı: ' + (e.message || e) + ' Başka bir kutu deneyin ya da türü kontrol edin.', true); return; }
+      const P = r.P; P.tip = tip;
+      const eski = window.CozucuArayuz.al();
+      if (eski && eski.tip === tip && eski.secenek && eski.secenek.some(Boolean)) P.secenek = eski.secenek;
+      pen.classList.add('gizle');
+      window.CozucuArayuz.yukle(P);
+      // okunan resmi ve şüphelileri göster
+      const C = r.kirpik, cv = document.createElement('canvas'); cv.width = C.w; cv.height = C.h;
+      const x = cv.getContext('2d'), d = x.createImageData(C.w, C.h);
+      for (let i = 0; i < C.w * C.h; i++) { d.data[4 * i] = C.R[i]; d.data[4 * i + 1] = C.G[i]; d.data[4 * i + 2] = C.B[i]; d.data[4 * i + 3] = 255; }
+      x.putImageData(d, 0, 0);
+      const HARF = 'ABCDEFGHIJKLMNOP';
+      const sup = r.supheli.map((s) => (s.r >= 0 ? `${HARF[s.c]}${s.r + 1} (${esc(s.t)}?)` : esc(s.t)));
+      let kutuK = $('#okunanKutu');
+      if (!kutuK) { kutuK = document.createElement('div'); kutuK.id = 'okunanKutu'; $('#tahtaKutu').appendChild(kutuK); }
+      kutuK.innerHTML = `<div class="ipucu">Okunan resim — tabloyla karşılaştırın:</div><img alt="okunan bulmaca" src="${cv.toDataURL('image/jpeg', 0.85)}"> <div><button id="okunanGizle">Resmi gizle</button></div>`;
+      $('#okunanGizle').onclick = () => kutuK.remove();
+      $('#sonuc').insertAdjacentHTML('afterbegin', `<div class="okuNot"><b>Fotoğraftan okundu.</b> Çözmeden önce tabloyu yandaki resimle karşılaştırın; yanlış okunan yeri tıklayıp düzeltebilirsiniz.${sup.length ? `<br><b>Emin olunamayanlar:</b> ${sup.join(' · ')}` : ''}${P.secenek && P.secenek.some(Boolean) ? '' : '<br>Şıkları isterseniz aşağıdan yazın.'}</div>`);
+    }, 30);
+  }
+
+  window.OkuyucuArayuz = { ac, dosyaAc, _adaylar: () => adaylar.map((a) => Object.assign({ olcek }, a)) };
+})();
+
+</script>
+<script>document.getElementById("fotoOku").onclick = () => OkuyucuArayuz.ac();</script>
 </body>
 </html>
