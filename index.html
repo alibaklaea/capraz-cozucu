@@ -2929,6 +2929,7 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
   const HARF = 'ABCDEFGHIJKLMNOP';
   const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
   const ANAHTAR = 'capraz_claude_anahtar', MODEL = 'capraz_claude_model', OKUYAN = 'capraz_okuyan';
+  let ornekleyici = null; // claude.ai'de açılınca: Claude'u görüntüleyenin üyeliğiyle çağırır
   let pdf = null, sayfa = 1, I = null, resim = null, adaylar = [], kip = 'tikla', koseler = [], surukle = null, olcek = 1, son = null;
 
   const stil = document.createElement('style');
@@ -2962,7 +2963,7 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
       <label class="dosyaDug" for="okuDosya">📁 Resim / PDF seç</label><input type="file" id="okuDosya" accept="image/*,application/pdf" hidden>
       <label class="dosyaDug iki" for="okuKamera">📷 Kamerayla çek</label><input type="file" id="okuKamera" accept="image/*" capture="environment" hidden>
       <label>Tür <select id="okuTur"></select></label>
-      <label>Okuyan <select id="okuyan"><option value="program">Program (internetsiz)</option><option value="claude">Claude yapay zekâ (daha doğru)</option></select></label>
+      <label>Okuyan <select id="okuyan"><option value="program">Program (internetsiz)</option><option value="uyelik" hidden>Claude — claude.ai üyeliğimle</option><option value="claude">Claude — API anahtarıyla</option></select></label>
       <span id="okuSayfa" style="display:none"><button id="okuOnce">◀</button> Sayfa <input type="number" id="okuSayfaNo" min="1" value="1"> / <span id="okuSayfaTop"></span> <button id="okuSonra">▶</button></span>
     </div>
     <details id="claudeAyar"><summary>Claude bağlantısı</summary>
@@ -2981,21 +2982,35 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
   document.body.appendChild(pen);
 
   const durum = (t, hata) => { const d = $('#okuDurum'); d.innerHTML = t; d.className = hata ? 'hata' : ''; };
-  const anahtar = () => localStorage.getItem(ANAHTAR) || '';
+  const anahtar = () => { try { return localStorage.getItem(ANAHTAR) || ''; } catch (e) { return ''; } };
+  function uyelikHazirla() {
+    if (ornekleyici || !window.claude || typeof window.claude.use !== 'function') return;
+    window.claude.use('sample').then(async (s) => {
+      if (!s) return;
+      try { const L = await s.limits(); if (!L || !L.images) return; } catch (e) { return; }
+      ornekleyici = s;
+      const o = $('#okuyan'); o.options[1].hidden = false;
+      let k = ''; try { k = localStorage.getItem(OKUYAN) || ''; } catch (e) { /* yok */ }
+      if (!k || k === 'program') o.value = 'uyelik';
+      $('#claudeAyar').style.display = 'none'; // claude.ai içinde API anahtarı gerekmez (ve tarayıcı oraya bağlanamaz)
+    }).catch(() => {});
+  }
+  setTimeout(uyelikHazirla, 0);
   function claudeBilgi() {
     const a = anahtar();
     $('#claudeBilgi').textContent = a ? `Bağlı (anahtar …${a.slice(-4)}).` : 'Bağlı değil.';
     $('#claudeAnahtar').value = '';
     $('#claudeModel').value = localStorage.getItem(MODEL) || 'claude-opus-5-5';
-    const o = $('#okuyan'); o.options[1].textContent = a ? 'Claude yapay zekâ (daha doğru)' : 'Claude yapay zekâ — önce anahtar girin';
-    if (!a && o.value === 'claude') o.value = 'program';
+    const o = $('#okuyan'); o.options[2].textContent = a ? 'Claude — API anahtarıyla' : 'Claude — API anahtarıyla (önce anahtar girin)';
+    if (!a && o.value === 'claude') o.value = ornekleyici ? 'uyelik' : 'program';
   }
   function ac() {
     const T = $('#okuTur'), deger = T.value;
     T.innerHTML = '<option value="">🔎 Kendiliğinden bul</option>' + $('#tur').innerHTML;
     T.value = deger || '';
-    $('#okuyan').value = localStorage.getItem(OKUYAN) || 'program';
-    claudeBilgi();
+    let k = ''; try { k = localStorage.getItem(OKUYAN) || ''; } catch (e) { /* yok */ }
+    $('#okuyan').value = k === 'uyelik' && !ornekleyici ? 'program' : k || (ornekleyici ? 'uyelik' : 'program');
+    claudeBilgi(); uyelikHazirla();
     pen.classList.remove('gizle');
   }
   const kapat = () => pen.classList.add('gizle');
@@ -3004,7 +3019,7 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pen.classList.contains('gizle')) kapat(); });
   $('#okuyan').onchange = (e) => {
     if (e.target.value === 'claude' && !anahtar()) { e.target.value = 'program'; $('#claudeAyar').open = true; $('#claudeAnahtar').focus(); return; }
-    localStorage.setItem(OKUYAN, e.target.value);
+    try { localStorage.setItem(OKUYAN, e.target.value); } catch (er) { /* yok */ }
   };
   $('#claudeKaydet').onclick = () => {
     const a = $('#claudeAnahtar').value.trim();
@@ -3033,7 +3048,10 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
         window.pdfjsLib.GlobalWorkerOptions.workerSrc = isci ? URL.createObjectURL(new Blob([isci.textContent], { type: 'text/javascript' })) : PDFJS + 'pdf.worker.min.js';
         ok(window.pdfjsLib);
       };
-      s.onerror = () => red(new Error('PDF okuyucu yüklenemedi. PDF sayfasının ekran görüntüsünü alıp resim olarak verebilirsiniz.'));
+      s.onerror = () => {
+        if (gomulu && !s.dataset.cdn) { const t = document.createElement('script'); t.dataset.cdn = '1'; t.src = PDFJS + 'pdf.min.js'; t.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = isci ? URL.createObjectURL(new Blob([isci.textContent], { type: 'text/javascript' })) : PDFJS + 'pdf.worker.min.js'; ok(window.pdfjsLib); }; t.onerror = () => red(new Error('PDF okuyucu yüklenemedi. PDF sayfasının ekran görüntüsünü alıp resim olarak verebilirsiniz.')); document.head.appendChild(t); return; }
+        red(new Error('PDF okuyucu yüklenemedi. PDF sayfasının ekran görüntüsünü alıp resim olarak verebilirsiniz.'));
+      };
       document.head.appendChild(s);
     });
   }
@@ -3195,6 +3213,30 @@ Formats and rules per tip:
 
 ${ornek}`;
   }
+  const b64Blob = (b) => { const s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Blob([u], { type: 'image/jpeg' }); };
+  function jsonAl(t) {
+    const a = t.indexOf('{'), b = t.lastIndexOf('}');
+    if (a < 0 || b < a) throw new Error('Claude\'un cevabı anlaşılamadı.');
+    const P = JSON.parse(t.slice(a, b + 1));
+    if (!Motor.TURLER[P.tip]) throw new Error('Claude türü tanıyamadı.');
+    return P;
+  }
+  async function uyelikOku(kutu, tipIpucu, taslak) {
+    const B = kutuSinir(kutu), w = B.x1 - B.x0, h = B.y1 - B.y0;
+    const m = 0.25, x0 = Math.max(0, B.x0 - w * m), y0 = Math.max(0, B.y0 - h * m), x1 = Math.min(I.w, B.x1 + w * m), y1 = Math.min(I.h, B.y1 + h * m);
+    const imgs = [b64Blob(jpeg(resim, 0, 0, I.w, I.h, 1568, B)), b64Blob(jpeg(resim, x0, y0, x1 - x0, y1 - y0, 1400))];
+    const metin = claudeIstem() + `\n\n---\n${tipIpucu ? `The user says the puzzle type is "${tipIpucu}".` : 'Identify the puzzle type yourself.'}${taslak ? `\nA local OCR program produced this draft (it may contain errors; verify every clue against the image): ${JSON.stringify(taslak)}` : ''}\nTranscribe the puzzle in the red rectangle. Answer with the JSON object only.`;
+    let r;
+    try { r = await ornekleyici(metin, { images: imgs, modelTier: 'complex', cache: false }); }
+    catch (e) {
+      const k = e && e.code;
+      if (k === 'not_granted') throw new Error('Claude\'a izin verilmedi. Yeniden okutup izin isteğini onaylayın ya da "Okuyan: Program" seçin.');
+      if (k === 'rate_limited') throw new Error('Claude kullanım sınırınız şimdilik doldu; biraz sonra yeniden deneyin.');
+      throw new Error('Claude okuyamadı' + (e && e.message ? ': ' + e.message : '.'));
+    }
+    if (!r || !r.text) throw new Error('Claude boş cevap verdi.');
+    return jsonAl(r.text);
+  }
   async function claudeOku(kutu, tipIpucu, taslak) {
     const B = kutuSinir(kutu), w = B.x1 - B.x0, h = B.y1 - B.y0;
     const m = 0.25, x0 = Math.max(0, B.x0 - w * m), y0 = Math.max(0, B.y0 - h * m), x1 = Math.min(I.w, B.x1 + w * m), y1 = Math.min(I.h, B.y1 + h * m);
@@ -3229,12 +3271,7 @@ ${ornek}`;
       throw new Error(`Claude hata verdi (${yanit.status}). ${ne}`);
     }
     if (j.stop_reason === 'refusal') throw new Error('Claude bu resmi okumayı reddetti.');
-    const t = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
-    const a = t.indexOf('{'), b = t.lastIndexOf('}');
-    if (a < 0 || b < a) throw new Error('Claude\'un cevabı anlaşılamadı.');
-    const P = JSON.parse(t.slice(a, b + 1));
-    if (!Motor.TURLER[P.tip]) throw new Error('Claude türü tanıyamadı.');
-    return P;
+    return jsonAl((j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(''));
   }
   // iki okumayı karşılaştır: farklı hücreleri bul
   function farklar(A, B) {
@@ -3259,7 +3296,7 @@ ${ornek}`;
   // ---------------------------------------------------------------- okuma
   async function oku(kutu, pay) {
     son = { kutu, pay };
-    const tipSecili = $('#okuTur').value, claudeIle = $('#okuyan').value === 'claude' && anahtar();
+    const tipSecili = $('#okuTur').value, yol = $('#okuyan').value, claudeIle = (yol === 'claude' && anahtar()) || (yol === 'uyelik' && ornekleyici);
     durum(tipSecili ? 'Okunuyor…' : 'Tür bulunuyor ve okunuyor… (birkaç saniye sürebilir)');
     await bekle();
     // 1) program okuması
@@ -3271,7 +3308,7 @@ ${ornek}`;
     if (claudeIle) {
       durum('Claude resmi okuyor… (10-60 saniye sürebilir)');
       try {
-        const C = await claudeOku(kutu, tipSecili || null, yerel ? yerel.P : null);
+        const C = yol === 'uyelik' ? await uyelikOku(kutu, tipSecili || null, yerel ? yerel.P : null) : await claudeOku(kutu, tipSecili || null, yerel ? yerel.P : null);
         if (tipSecili && C.tip !== tipSecili) C.tip = tipSecili;
         claudeSup = (C.emin_degil || []).filter((s) => s && s.r != null).map((s) => ({ r: +s.r, c: +s.c, t: s.not || '?' }));
         delete C.emin_degil;
