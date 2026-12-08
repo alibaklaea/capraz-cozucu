@@ -2921,7 +2921,7 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
 <script>
 // okuyucu_arayuz.js — "Fotoğraf / PDF'ten oku" penceresi
 // Akış: resim/PDF → bulmaca kutusu → tür kendiliğinden bulunur → okunur → tabloya yüklenir → çözülür.
-// İsteğe bağlı: Claude (yapay zekâ) resmi okur; ÇÖZÜMÜ her zaman programın kesin çözücüsü yapar.
+// Yapay zekâ ile okuma kodu duruyor ama YZ = false ile kapalı; çözümü her zaman programın kesin çözücüsü yapar.
 (function () {
   'use strict';
   const $ = (s, k) => (k || document).querySelector(s);
@@ -2929,6 +2929,7 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
   const HARF = 'ABCDEFGHIJKLMNOP';
   const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
   const ANAHTAR = 'capraz_claude_anahtar', MODEL = 'capraz_claude_model', OKUYAN = 'capraz_okuyan';
+  const YZ = false; // yapay zekâ ile okuma kapalı: program yalnız kendi okumasını kullanır (açmak için true)
   let ornekleyici = null; // claude.ai'de açılınca: Claude'u görüntüleyenin üyeliğiyle çağırır
   let pdf = null, sayfa = 1, I = null, resim = null, adaylar = [], kip = 'tikla', koseler = [], surukle = null, olcek = 1, son = null;
 
@@ -2963,7 +2964,7 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
       <label class="dosyaDug" for="okuDosya">📁 Resim / PDF seç</label><input type="file" id="okuDosya" accept="image/*,application/pdf" hidden>
       <label class="dosyaDug iki" for="okuKamera">📷 Kamerayla çek</label><input type="file" id="okuKamera" accept="image/*" capture="environment" hidden>
       <label>Tür <select id="okuTur"></select></label>
-      <label>Okuyan <select id="okuyan"><option value="program">Program (internetsiz)</option><option value="uyelik" hidden>Claude — claude.ai üyeliğimle</option><option value="claude">Claude — API anahtarıyla</option></select></label>
+      <label id="okuyanEt">Okuyan <select id="okuyan"><option value="program">Program (internetsiz)</option><option value="uyelik" hidden>Claude — claude.ai üyeliğimle</option><option value="claude">Claude — API anahtarıyla</option></select></label>
       <span id="okuSayfa" style="display:none"><button id="okuOnce">◀</button> Sayfa <input type="number" id="okuSayfaNo" min="1" value="1"> / <span id="okuSayfaTop"></span> <button id="okuSonra">▶</button></span>
     </div>
     <details id="claudeAyar"><summary>Claude bağlantısı</summary>
@@ -2981,10 +2982,11 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
   </div>`;
   document.body.appendChild(pen);
 
+  if (!YZ) { $('#okuyanEt').style.display = 'none'; $('#claudeAyar').style.display = 'none'; }
   const durum = (t, hata) => { const d = $('#okuDurum'); d.innerHTML = t; d.className = hata ? 'hata' : ''; };
   const anahtar = () => { try { return localStorage.getItem(ANAHTAR) || ''; } catch (e) { return ''; } };
   function uyelikHazirla() {
-    if (ornekleyici || !window.claude || typeof window.claude.use !== 'function') return;
+    if (!YZ || ornekleyici || !window.claude || typeof window.claude.use !== 'function') return;
     window.claude.use('sample').then(async (s) => {
       if (!s) return;
       try { const L = await s.limits(); if (!L || !L.images) return; } catch (e) { return; }
@@ -3011,6 +3013,7 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
     let k = ''; try { k = localStorage.getItem(OKUYAN) || ''; } catch (e) { /* yok */ }
     $('#okuyan').value = k === 'uyelik' && !ornekleyici ? 'program' : k || (ornekleyici ? 'uyelik' : 'program');
     claudeBilgi(); uyelikHazirla();
+    if (!YZ) $('#okuyan').value = 'program';
     pen.classList.remove('gizle');
   }
   const kapat = () => pen.classList.add('gizle');
@@ -3296,7 +3299,7 @@ ${ornek}`;
   // ---------------------------------------------------------------- okuma
   async function oku(kutu, pay) {
     son = { kutu, pay };
-    const tipSecili = $('#okuTur').value, yol = $('#okuyan').value, claudeIle = (yol === 'claude' && anahtar()) || (yol === 'uyelik' && ornekleyici);
+    const tipSecili = $('#okuTur').value, yol = $('#okuyan').value, claudeIle = YZ && ((yol === 'claude' && anahtar()) || (yol === 'uyelik' && ornekleyici));
     durum(tipSecili ? 'Okunuyor…' : 'Tür bulunuyor ve okunuyor… (birkaç saniye sürebilir)');
     await bekle();
     // 1) program okuması
@@ -3347,7 +3350,7 @@ ${ornek}`;
     if (supMetin.length) L.push(`<b>Emin olunamayanlar:</b> ${supMetin.map((s) => (s.r >= 0 ? `${HARF[s.c]}${s.r + 1} (${esc(s.t)}?)` : esc(s.t))).join(' · ')}`);
     L.push(sup.length ? 'Kırmızı kesikli çerçeveli yerleri resimle karşılaştırın; yanlışsa tıklayıp düzeltin ve yeniden <b>Çöz</b>\'e basın.' : 'Tabloyu yandaki resimle bir kez karşılaştırın; yanlış okunan yer varsa tıklayıp düzeltin ve yeniden <b>Çöz</b>\'e basın.');
     if (!(P.secenek && P.secenek.some(Boolean))) L.push('Şıklar okunmadı: doğru şıkkı görmek için soldaki şık kutularına yazın.');
-    if (['numbers', 'colours', 'metaforms'].includes(tip) && kaynak !== 'claude') L.push(`${esc(turAd)} ipuçlarını program okuyamaz: soldaki "İpuçları" bölümünden girin (ya da Claude ile okutun).`);
+    if (['numbers', 'colours', 'metaforms'].includes(tip) && kaynak !== 'claude') L.push(`${esc(turAd)} ipuçlarını program okuyamaz: soldaki "İpuçları" bölümünden girin.`);
     if (tip === 'amiral' && kaynak !== 'claude') L.push('Filo (gemi boyları) okunmadı; soldaki "Filo" kutusunu kitapçıkla karşılaştırın.');
     // 6) yükle, göster, çöz
     kapat();
