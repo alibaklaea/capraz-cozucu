@@ -67,6 +67,11 @@ button.ana:hover { background:#174c9c; }
 .gizle { display:none; }
 #sonuc h3 { margin:18px 0 6px; }
 /* --- cevap kartı, okuma, telefon --- */
+.seviye { display:inline-flex; align-items:center; gap:8px; font-size:16px; font-weight:600; padding:4px 12px; border-radius:20px; background:#fff; border:1px solid currentColor; margin:4px 0 2px; }
+.seviye .noktalar { display:inline-flex; gap:3px; }
+.seviye .noktalar i { width:11px; height:11px; border-radius:50%; border:1.5px solid currentColor; display:inline-block; }
+.seviye .noktalar i.dolu { background:currentColor; }
+.seviye.sv1 { color:#1e6b3c; } .seviye.sv2 { color:#2f7d4f; } .seviye.sv3 { color:#8a5300; } .seviye.sv4 { color:#b4441a; } .seviye.sv5 { color:#9b1c1c; }
 .buyukCevap { display:block; font-size:34px; font-weight:800; line-height:1.15; margin-bottom:4px; }
 .karar .buyukCevap + * { margin-top:2px; }
 .secenekler input.dogruSik { background:#e7f6ec; border:2px solid var(--yesil); font-weight:700; }
@@ -1331,7 +1336,33 @@ button.ikincil:hover { background:none; color:#1d232b; }
     return T.model(P);
   }
 
-  const API = { TURLER, modelKur, tumCozumler, adimAdim, dogrula, cevap, secenekEsle, hAd, dm, tekDeg, degs, bitSay, HARF, kutuBolge, islemDeger, PENTO, pentoYon, desenYerler, RENK9, MF, kenarAg };
+  // ------------------------------------------------------------------ zorluk seviyesi (1-5)
+  // Çözüm için gereken en zor teknik + adım sayısı. ag = adimAdim sonucu.
+  // Puan: tek aday 1, tek yer 1.5, diziliş 4, deneme 8 (çizgi türleri çok küçük adım attığı için türe göre bölünür);
+  // mantıkla tıkanıp dallanma gerekiyorsa doğrudan 5. seviye. Eşikler: 15 / 40 / 80 / 150.
+  const SEVIYE_BOL = { cit: 3, abc: 3, pentomino: 2, patika: 1.2 };
+  const SEVIYE_AD = ['', 'çok kolay', 'kolay', 'orta', 'zor', 'çok zor'];
+  function seviye(ag, tip) {
+    const say = { 'Tek aday': 0, 'Tek yer': 0, 'Diziliş': 0, 'Deneme': 0, diger: 0 };
+    let dal = false;
+    const gez = (nd) => {
+      for (const s of nd.adimlar || []) { if (s.tur in say) say[s.tur]++; else say.diger++; }
+      if (nd.durum === 'sinir') dal = true;
+      if (nd.dal) { dal = true; for (const d of nd.dal.dallar) gez(d.alt); }
+    };
+    gez(ag);
+    const diz = say['Diziliş'] + say.diger, den = say['Deneme'];
+    const puan = Math.round((say['Tek aday'] + 1.5 * say['Tek yer'] + 4 * diz + 8 * den) / (SEVIYE_BOL[tip] || 1));
+    const s = dal ? 5 : puan <= 15 ? 1 : puan <= 40 ? 2 : puan <= 80 ? 3 : puan <= 150 ? 4 : 5;
+    const p = [];
+    if (say['Tek aday'] + say['Tek yer']) p.push(`${say['Tek aday'] + say['Tek yer']} kolay adım (tek aday / tek yer)`);
+    if (diz) p.push(`${diz} diziliş adımı (olası yazılışları düşünme)`);
+    if (den) p.push(`${den} deneme adımı ("şunu yazarsam çelişki çıkar")`);
+    if (dal) p.push('mantıkla tıkanan yer: ihtimalleri dallanarak denemek gerekiyor');
+    return { seviye: s, ad: SEVIYE_AD[s], puan, neden: p.join(', '), say };
+  }
+
+  const API = { seviye, TURLER, modelKur, tumCozumler, adimAdim, dogrula, cevap, secenekEsle, hAd, dm, tekDeg, degs, bitSay, HARF, kutuBolge, islemDeger, PENTO, pentoYon, desenYerler, RENK9, MF, kenarAg };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else KOK.Motor = API;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -2123,6 +2154,13 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
     o.push(`<details><summary>Programın kullandığı kurallar (${esc(turAd)})</summary><ul class="kurallar">${Motor.TURLER[P.tip].kural.map((k) => `<li>${esc(k)}</li>`).join('')}</ul></details>`);
     o.push('<div class="ipucu">Adım türleri — Tek aday: hücreye yalnız bir değer kalmıştır. Tek yer: bir değer satır/sütun/bölgede yalnız bir hücreye girebilir. Diziliş: bir satırın ya da kafesin kurala uyan bütün yazılışları sayılır; hiçbirinde görünmeyen aday silinir. Deneme: bir değer yazılınca birkaç adımda çelişki çıkıyorsa o değer olamaz.</div>');
     if (buyuk) o[0] = o[0].replace(/^(<div class="karar [a-z]+">)/, `$1<span class="buyukCevap">${buyuk}</span>`);
+    // zorluk seviyesi (yalnız tek çözümlü soruda anlamlı)
+    if (Z.length === 1 && !r.zamanAsimi) {
+      const sv = Motor.seviye(a, P.tip);
+      const nokta = [1, 2, 3, 4, 5].map((k) => `<i class="${k <= sv.seviye ? 'dolu' : ''}"></i>`).join('');
+      o[0] = o[0].replace(/<small>/, `<span class="seviye sv${sv.seviye}"><b>${sv.seviye}. seviye</b> <span class="noktalar">${nokta}</span> ${esc(sv.ad)}</span><small>`);
+      o[0] = o[0].replace("</small></div>", `<br>Zorluk ölçüsü (puan ${sv.puan}): ${esc(sv.neden)}.</small></div>`);
+    }
     // 5: okuma şüphesi varken ÇÖZÜM YOK / ÇİFT çıkarsa önce okumayı kontrol ettir
     if (supheliler.length && Z.length !== 1) o.unshift(`<div class="hata"><b>Önce okumayı kontrol edin:</b> fotoğraftan okunurken emin olunamayan yerler var (${supheliler.map((s) => HARF[s.c] + (s.r + 1)).join(', ')}). Bu sonuç yanlış okumadan kaynaklanabilir.</div>`);
     const out = $('#sonuc');
