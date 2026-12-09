@@ -123,6 +123,7 @@ button.ikincil:hover { background:none; color:#1d232b; }
       <button id="fotoOku" class="ana">📷 Fotoğraf / PDF'ten oku</button>
       <div class="ipucu">Ekran görüntüsünü <b>Ctrl+V</b> ile yapıştırabilir ya da dosyayı sayfaya sürükleyebilirsiniz. Program türü kendisi bulur, okur ve çözer.</div>
     </div>
+    <button id="topluAc" style="width:100%;margin-top:8px">📑 Toplu denetim (bütün PDF)</button>
     <div class="dugmeler"><button id="ornek" class="ikincil">Örnek yükle</button><button id="temizle" class="ikincil">Tahtayı temizle</button></div>
     <h2>2. Kontrol et ya da elle gir</h2>
     <select id="tur"></select>
@@ -927,7 +928,19 @@ button.ikincil:hover { background:none; color:#1d232b; }
     return null;
   }
   const mfUyar = (k, v) => (k.tur === 'p' ? v === k.v : k.tur === 'r' ? Math.floor(v / 3) === k.v : v % 3 === k.v);
-  const kodCoz = (kod) => { const m = String(kod).match(/^([prs]):(\d+)$/); return m ? { tur: m[1], v: +m[2] } : null; };
+  // içi çizili kare kodu: "p:5" (parça), "r:2" (renk kalemi), "s:1" (içi boş şekil); adla da yazılabilir ("r:mavi", "renk:mavi", "p:mavi kare")
+  const kodCoz = (kod) => {
+    const m = String(kod).trim().match(/^([a-zçğıöşü]+):\s*(.+)$/i);
+    if (!m) return null;
+    const on = trKucuk(m[1]), d = m[2].trim();
+    if (/^\d+$/.test(d)) { const t = on === 'p' || on === 'parca' || on === 'parça' ? 'p' : /^(r|renk|k|c|kalem|color)$/.test(on) ? 'r' : /^(s|sekil|şekil|shape)$/.test(on) ? 's' : null; return t ? { tur: t, v: +d } : null; }
+    if (on === 'v' || on === 'x') return null;
+    const K = mfKod(d);
+    if (!K) return null;
+    if (/^(r|renk|k|c|kalem|color)$/.test(on) && K.tur === 'p') return { tur: 'r', v: Math.floor(K.v / 3) };
+    if (/^(s|sekil|şekil|shape)$/.test(on) && K.tur === 'p') return { tur: 's', v: K.v % 3 };
+    return { tur: K.tur, v: K.v };
+  };
 
   function desenModel(P, tip) {
     const n = +P.n || 3, N = n * n;
@@ -957,6 +970,8 @@ button.ikincil:hover { background:none; color:#1d232b; }
         metin = `${S.ad}${isaret ? ' taralı yerde' : ''}${carpi ? ', çarpılı yerlerde değil' : ''}${D.H.some((h) => kodCoz(h.kod)) ? ', içi dolu karelerde gösterilen parçalar' : ''}`;
         const hicH = !isaret && !P.mfBos;
         test = (al) => D.yer[hicH ? 'every' : 'some']((Y) => {
+          // taralı karesi olmayan desen: içi çizili kareler bu konumda tutmuyorsa desen burada geçerli değildir (koşul boşta kalır)
+          if (hicH && Y.some(({ i, kod }) => { const K = kodCoz(kod); return K && !mfUyar(K, al(i)); })) return true;
           let ic = false;
           for (const { i, kod } of Y) {
             const v = al(i);
@@ -970,13 +985,24 @@ button.ikincil:hover { background:none; color:#1d232b; }
       } else {
         const L = bol(ip.ogeler).map(degerBul);
         const T = String(ip.toplam ?? '').trim();
-        if (!L.length && !T) throw new Error(`${ad}: ${tip === 'numbers' ? 'sayılar' : 'renkler'} ya da toplam yazılmamış.`);
+        if (!L.length && !T && !D.H.some((h) => /^v:/.test(h.kod))) throw new Error(`${ad}: ${tip === 'numbers' ? 'sayılar' : 'renkler'} ya da toplam yazılmamış.`);
         if (L.length && !isaret && !carpi) throw new Error(`${ad}: desende işaretli (✓/★) ya da çarpılı kare yok.`);
-        const LS = new Set(L), topYildiz = /^[★*]$/.test(T), topSayi = /^\d+$/.test(T) ? +T : null;
-        if (T && !topYildiz && topSayi == null) throw new Error(`${ad}: toplam "${T}" anlaşılmadı (sayı ya da ★ yazın).`);
+        // "v:renk" / "v:sayı": desenin o karesinde bu renk (sayı) var — ör. Colours'ta siyah noktalı kare
+        const sabit = new Map(D.H.filter((h) => /^v:/.test(h.kod)).map((h) => [h.kod, degerBul(h.kod.slice(2))]));
+        const LS = new Set(L), topYildiz = /^[★*]$/.test(T), topSayi = /^\+?\s*\d+$|^\d+\s*\+$/.test(T) ? +T.replace(/\D/g, '') : null;
+        // "×56" / "56×": işaretlilerin çarpımı; "-1" / "1-": büyükten küçüklerin çıkarılması (iki karede fark)
+        const carpim = /^[×xX*]\s*\d+$|^\d+\s*[×xX*]$/.test(T) ? +T.replace(/\D/g, '') : null, fark = /^[-−–]\s*\d+$|^\d+\s*[-−–]$/.test(T) ? +T.replace(/\D/g, '') : null;
+        // "/2": büyük / küçük = 2 (iki karede); "×★" ya da "/★": yıldızlardan biri öbürlerinin çarpımı (★/★=★, ★×★=★)
+        const oran = /^[/÷:]\s*\d+$|^\d+\s*[/÷:]$/.test(T) ? +T.replace(/\D/g, '') : null, carpYildiz = /^[×xX/÷:]\s*[★*]$|^[★*]\s*[×xX/÷:]$/.test(T);
+        if (T && !topYildiz && topSayi == null && carpim == null && fark == null && oran == null && !carpYildiz) throw new Error(`${ad}: toplam "${T}" anlaşılmadı (12, ×24, -1, /2, ★ ya da ×★ yazın).`);
         const P2 = [];
         if (L.length) P2.push(`${L.map(degAd).join(', ')} ${isaret ? 'işaretli yerlerde' : ''}${carpi ? (isaret ? ', ' : '') + 'çarpılı yerlerde değil' : ''}`);
+        if (sabit.size) P2.push(`desende ${[...sabit.values()].map(degAd).join(', ')} gösterilen karede`);
         if (topSayi != null) P2.push(`işaretlilerin toplamı ${topSayi}`);
+        if (carpim != null) P2.push(`işaretlilerin çarpımı ${carpim}`);
+        if (fark != null) P2.push(`işaretlilerin farkı ${fark}`);
+        if (oran != null) P2.push(`büyüğün küçüğe bölümü ${oran}`);
+        if (carpYildiz) P2.push('işaretlilerden biri öbürlerinin çarpımı');
         if (topYildiz) P2.push('işaretlilerden biri öbürlerinin toplamı');
         metin = P2.join('; ');
         test = (al) => D.yer.some((Y) => {
@@ -985,10 +1011,15 @@ button.ikincil:hover { background:none; color:#1d232b; }
             const v = al(i);
             if (kod === '*') { if (L.length && !LS.has(v)) return false; iv.push(v); }
             else if (kod === 'x') { if (LS.has(v)) return false; }
+            else if (sabit.has(kod)) { if (v !== sabit.get(kod)) return false; }
           }
           if (L.length && iv.length >= L.length && new Set(iv).size < L.length) return false;
           const s = iv.reduce((a, b) => a + b, 0);
           if (topSayi != null && s !== topSayi) return false;
+          if (carpim != null && iv.reduce((a, b) => a * b, 1) !== carpim) return false;
+          if (fark != null) { const m = Math.max(...iv); if (2 * m - s !== fark) return false; }
+          if (oran != null) { const m = Math.max(...iv), p = iv.reduce((a, b) => a * b, 1); if (m * m !== oran * p) return false; }
+          if (carpYildiz) { const p = iv.reduce((a, b) => a * b, 1); if (!iv.some((x) => x * x === p)) return false; }
           if (topYildiz && !iv.some((x) => 2 * x === s)) return false;
           return true;
         });
@@ -1220,7 +1251,7 @@ button.ikincil:hover { background:none; color:#1d232b; }
     },
     pentomino: {
       ad: 'Pentominolar', ikili: true,
-      kural: ['Verilen parçaların hepsi birer kez kullanılarak beyaz alan boşluksuz doldurulur; siyah karelere parça konmaz.', 'Parçalar istenen yönde döndürülebilir (ayarlardan ters çevirme de açık/kapalı yapılabilir).', 'Soru: soru işaretli kareye hangi parça (renk) gelir.'],
+      kural: ['Verilen parçaların hepsi birer kez kullanılarak beyaz alan boşluksuz doldurulur; siyah karelere parça konmaz. (Parçalar beyaz alandan küçükse bazı kareler boş kalır.)', 'Parçalar istenen yönde döndürülebilir (ayarlardan ters çevirme de açık/kapalı yapılabilir).', 'Soru: soru işaretli kareye hangi parça (renk) gelir.'],
       model(P) {
         const n = P.n, m = P.m || P.n, siyah = (r, c) => !!(P.siyah && P.siyah[r] && P.siyah[r][c]);
         const parca = (P.parcalar || []).filter((p) => p && (p.harf || (p.sekil && String(p.sekil).trim())));
@@ -1229,7 +1260,8 @@ button.ikincil:hover { background:none; color:#1d232b; }
         let beyaz = 0;
         for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) if (!siyah(r, c)) beyaz++;
         const sekil = parca.map(parcaSekli), alan = sekil.reduce((a, s) => a + s.length, 0);
-        if (alan !== beyaz) throw new Error(`Parçalar ${alan} kare, beyaz alan ${beyaz} kare: tutmuyor.`);
+        if (alan > beyaz) throw new Error(`Parçalar ${alan} kare, beyaz alan ${beyaz} kare: sığmıyor.`);
+        const bosluk = alan < beyaz; // ör. İlkokul: 4 parça (20 kare), 25 beyaz kare: bazı kareler boş kalır
         const yer = [], adlar = [], pAd = parca.map((p, k) => (p.ad ? `${p.ad}${p.harf ? ' (' + p.harf + ')' : ''}` : `${k + 1}. parça${p.harf ? ' (' + p.harf + ')' : ''}`));
         parca.forEach((p, k) => {
           for (const Y of pentoYon(sekil[k], ayna)) {
@@ -1253,8 +1285,9 @@ button.ikincil:hover { background:none; color:#1d232b; }
         for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) {
           if (siyah(r, c)) continue;
           const i = r * m + c, h = yer.map((y, j) => (y.h.includes(i) ? j : -1)).filter((j) => j >= 0);
-          if (!h.length) throw new Error(`${hc(r, c)} karesine hiçbir parça uymuyor.`);
-          M.kisit.push({ k: 'sayi', adet: 1, h, ad: `${hc(r, c)} karesini örten yerleşimler`, metin: 'kare tam bir parçayla örtülmeli' });
+          if (!h.length) { if (bosluk) continue; throw new Error(`${hc(r, c)} karesine hiçbir parça uymuyor.`); }
+          if (bosluk) M.kisit.push({ k: 'enCokBir', h, ad: `${hc(r, c)} karesini örten yerleşimler`, metin: 'kareye en çok bir parça gelir' });
+          else M.kisit.push({ k: 'sayi', adet: 1, h, ad: `${hc(r, c)} karesini örten yerleşimler`, metin: 'kare tam bir parçayla örtülmeli' });
         }
         M.parcaHarita = (v) => { const R = new Array(n * m).fill(-1); v.forEach((x, j) => { if (x) yer[j].h.forEach((i) => { R[i] = yer[j].k; }); }); return R; };
         M.cevap = (P.soru || []).length ? (v) => {
@@ -1362,7 +1395,7 @@ button.ikincil:hover { background:none; color:#1d232b; }
     return { seviye: s, ad: SEVIYE_AD[s], puan, neden: p.join(', '), say };
   }
 
-  const API = { seviye, TURLER, modelKur, tumCozumler, adimAdim, dogrula, cevap, secenekEsle, hAd, dm, tekDeg, degs, bitSay, HARF, kutuBolge, islemDeger, PENTO, pentoYon, desenYerler, RENK9, MF, kenarAg };
+  const API = { seviye, TURLER, modelKur, tumCozumler, adimAdim, dogrula, cevap, secenekEsle, hAd, dm, tekDeg, degs, bitSay, HARF, kutuBolge, islemDeger, PENTO, pentoYon, desenYerler, RENK9, MF, kenarAg, kodCoz };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else KOK.Motor = API;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1451,6 +1484,7 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
     let o = `<rect x="${x + 1}" y="${y + 1}" width="${s - 2}" height="${s - 2}" fill="#fff" stroke="#1d232b" stroke-width="1.6"/>`;
     if (kod === '*') o += isaretSvg(x, y, s, tip);
     else if (kod === 'x') o += `<text x="${x + s / 2}" y="${y + s * 0.7}" font-size="${s * 0.6}" text-anchor="middle" font-weight="700" pointer-events="none">X</text>`;
+    else if (/^v:/.test(String(kod))) { const t = String(kod).slice(2); o += tip === 'colours' ? `<circle cx="${x + s / 2}" cy="${y + s / 2}" r="${s * 0.3}" fill="${renkBul(t, 0)}" stroke="#333" stroke-width="0.8" pointer-events="none"/>` : `<text x="${x + s / 2}" y="${y + s * 0.7}" font-size="${s * 0.55}" text-anchor="middle" font-weight="700" pointer-events="none">${esc(t)}</text>`; }
     else { const m = String(kod).match(/^([prs]):(\d+)$/); if (m) { const v = +m[2]; o += m[1] === 'p' ? sekilSvg(x, y, s, v % 3, MFR[Math.floor(v / 3)]) : m[1] === 'r' ? kalemSvg(x, y, s, MFR[v]) : sekilSvg(x, y, s, v, '', true); } }
     return o;
   }
@@ -1961,6 +1995,9 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
   const pentoMini = (H, renk, k = 9) => { const R = Math.max(...H.map((x) => x[0])) + 1, C = Math.max(...H.map((x) => x[1])) + 1; return `<svg width="${C * k + 2}" height="${R * k + 2}">${H.map(([r, c]) => `<rect x="${c * k + 1}" y="${r * k + 1}" width="${k}" height="${k}" fill="${renk}" stroke="#333" stroke-width="0.7"/>`).join('')}</svg>`; };
   function desenPalet() {
     const tip = P.tip, L = [['', 'desen dışı'], ['.', 'boş kare'], ['*', tip === 'colours' ? '✓ işaret' : tip === 'metaforms' ? 'taralı (parçanın yeri)' : '★ yıldız'], ['x', 'X gelemez']];
+    // Colours/Numbers: desenin bir karesinde belli bir renk/sayı gösteriliyorsa (ör. siyah noktalı kare)
+    if (tip === 'colours') (P.renkler && P.renkler.length ? P.renkler : Motor.RENK9).forEach((r) => L.push(['v:' + r, 'içinde ' + r]));
+    if (tip === 'numbers') for (let v = 1; v <= (P.n || 3) * (P.n || 3); v++) L.push(['v:' + v, 'içinde ' + v]);
     if (tip === 'metaforms') { for (let v = 0; v < 9; v++) L.push(['p:' + v, Motor.MF.renk[Math.floor(v / 3)] + ' ' + Motor.MF.sekil[v % 3]]); for (let v = 0; v < 3; v++) L.push(['r:' + v, Motor.MF.renk[v] + ' kalem']); for (let v = 0; v < 3; v++) L.push(['s:' + v, 'boş ' + Motor.MF.sekil[v]]); }
     return L;
   }
@@ -2200,7 +2237,12 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
       e.target.value = '';
     };
   }
-  window.CozucuArayuz = { yukle, al: () => P, coz, okumaGoster };
+  // toplu rapor için: bir çözümün tablo çizimi (SVG)
+  function cozumSvg(Q, Mo, z, s) {
+    const eski = P; P = Q;
+    try { return ciz(Q, Object.assign({ s: s || 30 }, durumGorunum(Mo, z.map((v) => 1 << v), z.map(() => true)))); } finally { P = eski; }
+  }
+  window.CozucuArayuz = { yukle, al: () => P, coz, okumaGoster, cozumSvg };
   baslat();
 })();
 
@@ -2486,6 +2528,7 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b), v = mx, s = mx ? (mx - mn) / mx : 0;
     if (v < 75) return 'siyah';
     if (s < 0.07) return v < 205 ? 'gri' : 'beyaz';
+    if (s < 0.2 && v < 190) return 'gri'; // koyu, az doygun (çelik grisi) kare mavi sayılmasın: mavi = açık soru hücresi
     let hue; const d = mx - mn;
     if (mx === r) hue = ((g - b) / d) * 60; else if (mx === g) hue = ((b - r) / d) * 60 + 120; else hue = ((r - g) / d) * 60 + 240;
     if (hue < 0) hue += 360;
@@ -2705,7 +2748,7 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
       const sol = serit(A, 'sol').map(sayi), sag = serit(A, 'sag').map(sayi);
       P.sag = sol.some(Boolean) ? sol : sag; P.ust = serit(A, 'ust').map(sayi);
       P.gemiSabit = [];
-      H.forEach((s) => s.forEach((h) => { const g = gemiParca(A, h); if (g) P.gemiSabit.push([h.r, h.c, g]); }));
+      H.forEach((s) => s.forEach((h) => { const g = gemiParca(A, h); if (g) P.gemiSabit.push([h.r, h.c, g]); else if (h.renk === 'mavi' || h.renk === 'turkuaz' || h.renk === 'acikmavi') P.su.push([h.r, h.c]); })); // dalgalı mavi kare = verilen su
       P.soru = kosegen(A, n, (eski && eski.soru) || []);
       not(-1, -1, 'Filo (gemi boyları) okunmaz; ' + P.filo + ' kabul edildi, kitapçıkla karşılaştırın');
     } else if (tip === 'yildiz') {
@@ -2828,9 +2871,9 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
       }
       if (H.length !== 5) continue;
       const harf = pentoHarf(H);
-      P.push({ harf: harf || '', ad: renkIsim(r0 / n, g0 / n, b0 / n), sekil: harf ? undefined : sekilYaz(H), y: b.y0, x: b.x0 });
+      P.push({ harf: harf || '', ad: renkIsim(r0 / n, g0 / n, b0 / n), sekil: harf ? undefined : sekilYaz(H), y: b.y0, x: b.x0, rgb: [r0 / n, g0 / n, b0 / n].map(Math.round) });
     }
-    return P.length ? P.sort((a, b) => a.y - b.y || a.x - b.x).map(({ harf, ad, sekil }) => (sekil ? { harf, ad, sekil } : { harf, ad })) : null;
+    return P.length ? P.sort((a, b) => a.y - b.y || a.x - b.x).map(({ harf, ad, sekil, rgb }) => (sekil ? { harf, ad, sekil, rgb } : { harf, ad, rgb })) : null;
   }
   const sekilYaz = (H) => { const R = Math.max(...H.map((x) => x[0])) + 1, C = Math.max(...H.map((x) => x[1])) + 1; return [...Array(R)].map((_, r) => [...Array(C)].map((_, c) => (H.some(([a, b]) => a === r && b === c) ? '#' : '.')).join('')).join('/'); };
   function pentoHarf(H) {
@@ -2952,7 +2995,7 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
     }
     return { P, supheli: SUPHE.slice(), kirpik: C, kafes: SON_A && { X: SON_A.X, Y: SON_A.Y, s: SON_A.s } };
   }
-  window.Okuyucu = { resimden, veriden, adaylar, oku, sablonlar, kirp, _: { pentoParcalar, renkAdi, tepeler, kafes, cozumle, koyuMaske, izgaraBul, kalinKenarlar, bilesenler, kosuMaske, kucult } };
+  window.Okuyucu = { resimden, veriden, adaylar, oku, sablonlar, kirp, _: { RENKLER, yaziOku, tani, renkIsim, zemin, pentoHarf, sekilYaz, kumeMerkez, delik, pentoParcalar, renkAdi, tepeler, kafes, cozumle, koyuMaske, izgaraBul, kalinKenarlar, bilesenler, kosuMaske, kucult } };
 })();
 
 </script>
@@ -2967,6 +3010,8 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
   const HARF = 'ABCDEFGHIJKLMNOP';
   const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
   const ANAHTAR = 'capraz_claude_anahtar', MODEL = 'capraz_claude_model', OKUYAN = 'capraz_okuyan';
+  const YEREL = !!window.YEREL_CLAUDE; // "Denetçi" yerel sunucusuyla açıldıysa: bu bilgisayardaki Claude Code okur
+  let yerelHazir = false;
   const YZ = false; // yapay zekâ ile okuma kapalı: program yalnız kendi okumasını kullanır (açmak için true)
   let ornekleyici = null; // claude.ai'de açılınca: Claude'u görüntüleyenin üyeliğiyle çağırır
   let pdf = null, sayfa = 1, I = null, resim = null, adaylar = [], kip = 'tikla', koseler = [], surukle = null, olcek = 1, son = null;
@@ -3002,7 +3047,7 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
       <label class="dosyaDug" for="okuDosya">📁 Resim / PDF seç</label><input type="file" id="okuDosya" accept="image/*,application/pdf" hidden>
       <label class="dosyaDug iki" for="okuKamera">📷 Kamerayla çek</label><input type="file" id="okuKamera" accept="image/*" capture="environment" hidden>
       <label>Tür <select id="okuTur"></select></label>
-      <label id="okuyanEt">Okuyan <select id="okuyan"><option value="program">Program (internetsiz)</option><option value="uyelik" hidden>Claude — claude.ai üyeliğimle</option><option value="claude">Claude — API anahtarıyla</option></select></label>
+      <label id="okuyanEt">Okuyan <select id="okuyan"><option value="program">Program (soru bilgisayardan çıkmaz)</option><option value="uyelik" hidden>Claude — claude.ai üyeliğimle</option><option value="claude">Claude — API anahtarıyla</option><option value="yerel" hidden>Claude ile de oku (resim Anthropic'e gider)</option></select></label>
       <span id="okuSayfa" style="display:none"><button id="okuOnce">◀</button> Sayfa <input type="number" id="okuSayfaNo" min="1" value="1"> / <span id="okuSayfaTop"></span> <button id="okuSonra">▶</button></span>
     </div>
     <details id="claudeAyar"><summary>Claude bağlantısı</summary>
@@ -3021,6 +3066,15 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
   document.body.appendChild(pen);
 
   if (!YZ) { $('#okuyanEt').style.display = 'none'; $('#claudeAyar').style.display = 'none'; }
+  if (YEREL) {
+    $('#okuyan').options[1].hidden = true; $('#okuyan').options[2].hidden = true;
+    fetch('/durum').then((r) => r.json()).then((d) => {
+      if (!d.claude) return;
+      yerelHazir = true; $('#okuyan').options[3].hidden = false; $('#okuyanEt').style.display = '';
+      let k = ''; try { k = localStorage.getItem(OKUYAN) || ''; } catch (e) { /* yok */ }
+      $('#okuyan').value = k === 'yerel' ? 'yerel' : 'program'; // varsayılan: sorular bilgisayardan çıkmaz
+    }).catch(() => {});
+  }
   const durum = (t, hata) => { const d = $('#okuDurum'); d.innerHTML = t; d.className = hata ? 'hata' : ''; };
   const anahtar = () => { try { return localStorage.getItem(ANAHTAR) || ''; } catch (e) { return ''; } };
   function uyelikHazirla() {
@@ -3051,7 +3105,7 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
     let k = ''; try { k = localStorage.getItem(OKUYAN) || ''; } catch (e) { /* yok */ }
     $('#okuyan').value = k === 'uyelik' && !ornekleyici ? 'program' : k || (ornekleyici ? 'uyelik' : 'program');
     claudeBilgi(); uyelikHazirla();
-    if (!YZ) $('#okuyan').value = 'program';
+    if (!YZ) { let k = ''; try { k = localStorage.getItem(OKUYAN) || ''; } catch (e) { /* yok */ } $('#okuyan').value = yerelHazir && k === 'yerel' ? 'yerel' : 'program'; }
     pen.classList.remove('gizle');
   }
   const kapat = () => pen.classList.add('gizle');
@@ -3206,15 +3260,16 @@ window.ORNEKLER = {"sudoku":{"tip":"sudoku","n":6,"m":6,"h":[["","","3","","",""
     const k = z.cozumler.length, puan = (z.zamanAsimi ? (k ? 20 : 2) : k === 1 ? 100 : k > 1 ? 30 : 5) + Math.min(ip, 30) * 0.3 - r.supheli.length * 3 + ((r.P.soru || []).length ? 5 : 0);
     return { tip, puan, r, k };
   }
-  function turTahmin(kutu, pay) {
+  function turTahmin(kutu, pay, haric) {
     const L = []; let izgaraYok = false;
     for (const tip of OTO_TURLER) {
+      if ((haric || []).includes(tip)) continue; // başka okuyucunun kesin olarak elediği tür
       if (izgaraYok && !IZGARASIZ.includes(tip)) continue;
       const s = turDene(kutu, tip, pay);
       if (s && s.hata) { if (tip === 'sudoku') izgaraYok = true; continue; }
       if (s) L.push(s);
     }
-    if (!izgaraYok && !L.some((x) => x.k === 1)) for (const tip of PAHALI) { const s = turDene(kutu, tip, pay); if (s && !s.hata) L.push(s); }
+    if (!izgaraYok && !L.some((x) => x.k === 1)) for (const tip of PAHALI) { if ((haric || []).includes(tip)) continue; const s = turDene(kutu, tip, pay); if (s && !s.hata) L.push(s); }
     // bölgeler düzenli dikdörtgen kutu değilse "Sudoku" değil "Bölgesel Sudoku"dur
     const duzenli = (B) => { const G = new Map(); (B || []).forEach((s, r) => s.forEach((b, c) => { if (!G.has(b)) G.set(b, []); G.get(b).push([r, c]); })); return [...G.values()].every((H) => { const r0 = Math.min(...H.map((h) => h[0])), r1 = Math.max(...H.map((h) => h[0])), c0 = Math.min(...H.map((h) => h[1])), c1 = Math.max(...H.map((h) => h[1])); return (r1 - r0 + 1) * (c1 - c0 + 1) === H.length; }); };
     for (const x of L) {
@@ -3248,7 +3303,13 @@ Output: ONLY one JSON object, no prose, no code fence. Fields:
 - "sorulan": the question sentence as printed (short)
 - "emin_degil": list of {"r":row,"c":col,"not":"what is unclear"} for clues you could not read with certainty (r/c are -1 if not a cell)
 
-Conventions: r = row index from the top (0-based), c = column index from the left (0-based). n = rows, m = columns. "h" holds given values as strings, "" for empty. "soru" lists [r,c] of the cells/dots marked with "?" or highlighted as asked (the cells whose values the question asks about). "bolge" holds region ids (integers) per cell. Kendoku "etiket" maps region id (as string key) to the printed cage label using × for multiply and / for divide (e.g. "6×", "2/", "3-", "8+", or "4" for a single cell). Futoshiki "esit": {"r","c","yon":"s" (sign between (r,c) and (r,c+1)) or "a" (between (r,c) and (r+1,c)),"b":"<" if cell (r,c) is smaller, ">" if larger}. Apartmanlar "ust"/"alt" have m entries, "sol"/"sag" have n entries ("" where no clue). Karalama "ust"/"sol": block lengths separated by spaces. Kakuro "kk": null for a white cell, {"a": sum going down, "s": sum going right} for a grey/black clue cell ("" where absent). İşlem: "so"[row] = the two operators of that row, "uo"[col] = the two operators of that column, "sat" row results, "sut" column results; operators + - × ÷ exactly as printed. Amiral: "sag" per-row counts, "ust" per-column counts, "gemiSabit" given ship parts as [r,c] or [r,c,shape] with shape one of tek (single round ship), orta (middle square), yukari/asagi/sol/sag (an end piece; the ship continues in that direction), "su" given water cells [r,c], "filo" the fleet ship lengths like "3, 2, 2, 1, 1". Piramit: "satirlar" rows top to bottom, "ok" row indices that have an arrow. Pentomino: "siyah" true for blocked cells, "parcalar" [{"harf": one of F I L N P T U V W X Y Z, "ad": the colour/name used in the choices}]. Yıldız: "yildiz" = stars per row/column/region (default 1). Numbers/Colours/Metaforms: "ipucu" list; desen codes: "" not part of the pattern, "." an empty square of the pattern, "*" star / tick / shaded square, "x" cannot be here; Metaforms piece codes "p:v" (v = colourIndex*3 + shapeIndex), colours ${JSON.stringify(Motor.MF.renk)}, shapes ${JSON.stringify(Motor.MF.sekil)}.
+Conventions: r = row index from the top (0-based), c = column index from the left (0-based). n = rows, m = columns. "h" holds given values as strings, "" for empty. "soru" lists [r,c] of the cells/dots marked with "?" or highlighted as asked (the cells whose values the question asks about). "bolge" holds region ids (integers) per cell. Kendoku "etiket" maps region id (as string key) to the printed cage label using × for multiply and / for divide (e.g. "6×", "2/", "3-", "8+", or "4" for a single cell). Futoshiki "esit": {"r","c","yon":"s" (sign between (r,c) and (r,c+1)) or "a" (between (r,c) and (r+1,c)),"b":"<" if cell (r,c) is smaller, ">" if larger}. Apartmanlar "ust"/"alt" have m entries, "sol"/"sag" have n entries ("" where no clue). Karalama "ust"/"sol": block lengths separated by spaces. Kakuro "kk": null for a white cell, {"a": sum going down, "s": sum going right} for a grey/black clue cell ("" where absent). İşlem: "so"[row] = the two operators of that row, "uo"[col] = the two operators of that column, "sat" row results, "sut" column results; operators + - × ÷ exactly as printed. Amiral: "sag" per-row counts, "ust" per-column counts, "gemiSabit" given ship parts as [r,c] or [r,c,shape] with shape one of tek (single round ship), orta (middle square), yukari/asagi/sol/sag (an end piece; the ship continues in that direction), "su" given water cells [r,c], "filo" the fleet ship lengths like "3, 2, 2, 1, 1". Piramit: "satirlar" rows top to bottom, "ok" row indices that have an arrow. Pentomino: "siyah" true for blocked cells, "parcalar" [{"harf": one of F I L N P T U V W X Y Z, "ad": the colour/name used in the choices}]. Yıldız: "yildiz" = stars per row/column/region (default 1). Numbers/Colours/Metaforms: "ipucu" list; desen codes: "" not part of the pattern, "." an empty square of the pattern, "*" star / tick / shaded square, "x" cannot be here; Colours/Numbers: a pattern square that shows a specific colour dot or number inside it is "v:<colour name or number>" (e.g. "v:siyah", "v:5"); Metaforms: a square with a full coloured piece drawn inside → "p:v" (v = colourIndex*3 + shapeIndex); a square with only a coloured PEN/pencil inside (colour known, shape unknown) → "r:<colourIndex>"; a square with an empty outline shape inside (shape known, colour unknown) → "s:<shapeIndex>"; the clue item itself may be a pen ("kırmızı") or an outline shape ("üçgen"); use no other codes; colours ${JSON.stringify(Motor.MF.renk)}, shapes ${JSON.stringify(Motor.MF.sekil)}.
+
+How to read Colours / Numbers / Metaforms (pattern clues) without mistakes:
+- Each clue is one small drawing of squares with its items beside it (Colours: a vertical stack of coloured circles; Numbers: numbers, or instead of numbers an equation under the drawing written into "toplam": "12" for ★+★ = 12, "×24" for ★×★ = 24, "-1" for ★−★ = 1, "/2" for ★/★ = 2, "★" for ★+★ = ★ or ★−★ = ★, "×★" for ★×★ = ★ or ★/★ = ★; Metaforms: one piece). Items next to one drawing belong to that clue only. Clues are laid out in a loose grid on the page; read them all, left to right, top to bottom. The "Çözüm" grid with "?" cells is NOT a clue: it only gives "soru" (the "?" cells, top to bottom, left to right) and the board size n.
+- Copy the drawing's geometry exactly into "desen" (an n×n array, drawing placed at the top-left): every drawn square gets a code, every position with no drawn square is "". Count the squares in each row of the drawing and their column offsets; diagonal staircases are common (e.g. ticks going up to the right: [["","","*"],["","*",""],["*","",""]]); an L-shape with an empty square is e.g. [["","*"],["","."]] padded to n×n. A square with a tick ✓ (or star ★, or shading) → "*"; a square with X → "x"; an empty drawn square → "."; a square with a coloured dot / number drawn inside it → "v:<colour>" / "v:<number>". But a drawing with NO circles/items beside it and one coloured dot inside one square is written as "ogeler": that colour, and that square "*" (all other drawn squares ".").
+- Colours: "renkler" = the 9 colours of the "Kullanılan renkler" box. Colour names (use exactly these Turkish words): sarı (yellow), kırmızı (dark red / crimson), pembe (magenta / hot pink), turuncu (orange), gri (light grey), siyah (black), mavi (light / sky blue, cyan), lacivert (navy / dark indigo blue), yeşil (green), mor (purple), kahverengi (brown), beyaz (white). Every colour you write must be one of "renkler". "secenek": each choice's circles left to right as "kırmızı, pembe, turuncu".
+- Before answering, check each clue again: number of circles/items, number of squares, which squares have ✓ / X / a dot.
 
 Formats and rules per tip:
 
@@ -3261,6 +3322,30 @@ ${ornek}`;
     const P = JSON.parse(t.slice(a, b + 1));
     if (!Motor.TURLER[P.tip]) throw new Error('Claude türü tanıyamadı.');
     return P;
+  }
+  // bu bilgisayardaki Claude Code (yerel sunucu /claude)
+  async function yerelIste(istem, gorselB64) {
+    let r;
+    const govde = JSON.stringify({ istem, gorseller: gorselB64 });
+    for (let deneme = 0; ; deneme++) {
+      try { r = await fetch('/claude', { method: 'POST', headers: { 'content-type': 'application/json' }, body: govde }); break; }
+      catch (e) { if (deneme >= 2) throw new Error('Denetçi sunucusuna ulaşılamadı (Denetçi penceresi kapanmış olabilir).'); await new Promise((ok) => setTimeout(ok, 3000)); }
+    }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.hata || `Claude okuyamadı (${r.status}).`);
+    return j.text || '';
+  }
+  async function yerelOku(kutu, tipIpucu, taslak) {
+    const B = kutuSinir(kutu), w = B.x1 - B.x0, h = B.y1 - B.y0;
+    const m = 0.25, x0 = Math.max(0, B.x0 - w * m), y0 = Math.max(0, B.y0 - h * m), x1 = Math.min(I.w, B.x1 + w * m), y1 = Math.min(I.h, B.y1 + h * m);
+    const metin = claudeIstem() + `
+
+---
+Image 1.jpg is the whole page (target puzzle in the red rectangle), image 2.jpg is a close-up of it.
+${tipIpucu ? `The user says the puzzle type is "${tipIpucu}".` : 'Identify the puzzle type yourself.'}${taslak ? `
+A local OCR program produced this draft (it may contain errors; verify every clue against the image): ${JSON.stringify(taslak)}` : ''}
+Transcribe the puzzle in the red rectangle.`;
+    return jsonAl(await yerelIste(metin, [jpeg(resim, 0, 0, I.w, I.h, 1568, B), jpeg(resim, x0, y0, x1 - x0, y1 - y0, 1400)]));
   }
   async function uyelikOku(kutu, tipIpucu, taslak) {
     const B = kutuSinir(kutu), w = B.x1 - B.x0, h = B.y1 - B.y0;
@@ -3315,9 +3400,45 @@ ${ornek}`;
     return jsonAl((j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(''));
   }
   // iki okumayı karşılaştır: farklı hücreleri bul
+  // bölge numaraları okuyucuya göre değişir (0'dan / 1'den): karşılaştırmadan önce ilk görünüş sırasına göre yeniden numarala
+  function bolgeDuzle(P) {
+    if (!P || !Array.isArray(P.bolge)) return P;
+    const Q = JSON.parse(JSON.stringify(P)), M = new Map();
+    Q.bolge = P.bolge.map((s) => s.map((x) => { if (!M.has(String(x))) M.set(String(x), M.size); return M.get(String(x)); }));
+    if (P.etiket && typeof P.etiket === 'object') { Q.etiket = {}; for (const [k, v] of Object.entries(P.etiket)) if (M.has(String(k))) Q.etiket[M.get(String(k))] = v; }
+    return Q;
+  }
+  // aynı bilginin farklı yazılışları: × = x, ÷ = / = :, Futoshiki v = >, ^ = <; listelerde sıra önemsiz
+  function yazimDuzle(P) {
+    if (!P) return P;
+    const Q = JSON.parse(JSON.stringify(P));
+    const isl = (t) => String(t == null ? '' : t).trim().replace(/[×*X]/g, 'x').replace(/[÷:]/g, '/').replace(/[−–]/g, '-').replace(/s+/g, '');
+    if (Q.etiket) for (const k of Object.keys(Q.etiket)) Q.etiket[k] = isl(Q.etiket[k]);
+    if (Q.islem) { for (const y of ['so', 'uo']) if (Array.isArray(Q.islem[y])) Q.islem[y] = Q.islem[y].map((s) => (s || []).map(isl)); for (const y of ['sat', 'sut']) if (Array.isArray(Q.islem[y])) Q.islem[y] = Q.islem[y].map((x) => String(x).trim()); }
+    if (Array.isArray(Q.esit)) Q.esit = Q.esit.map((e) => `${e.r},${e.c},${e.yon},${e.b === 'v' ? '>' : e.b === '^' ? '<' : e.b}`).sort().join(' ; ');
+    for (const k of ['soru', 'gemiSabit', 'su', 'yildizlar']) if (Array.isArray(Q[k])) Q[k] = Q[k].map((x) => (Array.isArray(x) ? x.join(',') : String(x))).sort().join(' ; ');
+    for (const k of ['ust', 'alt', 'sol', 'sag', 'satirlar']) if (Array.isArray(Q[k])) Q[k] = Q[k].map((x) => (Array.isArray(x) ? x.map((y) => String(y).trim()).join(' ') : String(x == null ? '' : x).trim()));
+    if (Array.isArray(Q.h)) Q.h = Q.h.map((s) => (s || []).map((x) => String(x == null ? '' : x).trim()));
+    // desen ipuçları (Numbers/Colours/Metaforms): ipucu sırası ve desenin tablodaki kayması önemsiz
+    if (Array.isArray(Q.ipucu)) {
+      const k = (t) => String(t == null ? '' : t).trim().toLocaleLowerCase('tr').replace(/\s+/g, ' ');
+      Q.ipucu = Q.ipucu.map((ip) => {
+        const H = []; (ip.desen || []).forEach((s, r) => (s || []).forEach((x, c) => { if (x) { const K = Q.tip === 'metaforms' && Motor.kodCoz ? Motor.kodCoz(x) : null; H.push([r, c, K ? `${K.tur}:${K.v}` : k(x)]); } }));
+        // yanında renk/sayı olmayan, içinde tek nokta (sayı) olan desen = "o renk işaretli karede" ile aynı şey
+        const V = H.filter((h) => /^v:/.test(h[2]));
+        if (!String(ip.ogeler || '').trim() && !ip.toplam && V.length === 1 && !H.some((h) => h[2] === '*')) { ip = { ogeler: V[0][2].slice(2) }; V[0][2] = '*'; }
+        const r0 = Math.min(...H.map((h) => h[0])), c0 = Math.min(...H.map((h) => h[1]));
+        const desen = H.map((h) => `${h[0] - r0}${h[1] - c0}${h[2]}`).sort().join(' ');
+        const og = Q.tip === 'metaforms' ? k(ip.ogeler).replace(/\s*kalem\s*/g, ' ').replace(/[,]/g, ' ').trim().split(/\s+/).sort().join(' ') : (String(ip.ogeler || '').includes(',') ? String(ip.ogeler).split(',') : String(ip.ogeler || '').split(/\s+/)).map(k).filter(Boolean).sort().join(', ');
+        return `${og}${ip.toplam ? ' = ' + k(ip.toplam).replace(/^(\d+)\s*([×x*])$|^[×x*]\s*(\d+)$/, (m, a1, b, c) => 'x' + (a1 || c)).replace(/^(\d+)\s*[-−–]$/, '-$1').replace(/^(\d+)\s*[/÷:]$/, '/$1').replace(/^[÷:]/, '/').replace(/^[x/]\s*[★*]$|^[★*]\s*[x/]$/, 'x★').replace(/^\+\s*/, '') : ''} [${desen}]`;
+      }).sort();
+    }
+    return Q;
+  }
   function farklar(A, B) {
+    A = yazimDuzle(bolgeDuzle(A)); B = yazimDuzle(bolgeDuzle(B));
     const out = [], duz = (x, yol, M) => { if (Array.isArray(x) || (x && typeof x === 'object')) { for (const k of Object.keys(x)) duz(x[k], yol.concat(k), M); } else M.set(yol.join('.'), x == null ? '' : String(x).trim()); return M; };
-    const atla = /^(tip|secenek|sorulan|emin_degil|renkler|ayna|tekrar)(\.|$)/;
+    const atla = /^(tip|secenek|sorulan|emin_degil|renkler|ayna|tekrar|kutu)(\.|$)|^parcalar\.\d+\.ad$/;
     const a = duz(A, [], new Map()), b = duz(B, [], new Map());
     for (const k of new Set([...a.keys(), ...b.keys()])) {
       if (atla.test(k)) continue;
@@ -3329,6 +3450,9 @@ ${ornek}`;
       else if (['ust', 'alt'].includes(p[0])) ad = `${p[0] === 'ust' ? 'üstteki' : 'alttaki'} ${HARF[+p[1]]} ipucu`;
       else if (['sol', 'sag'].includes(p[0])) ad = `${p[0] === 'sol' ? 'soldaki' : 'sağdaki'} ${+p[1] + 1}. satır ipucu`;
       else if (p[0] === 'etiket') ad = `${+p[1] + 1}. kafes etiketi`;
+      else if (['soru', 'esit', 'gemiSabit', 'su', 'yildizlar'].includes(p[0])) ad = { soru: 'sorulan yerler', esit: 'işaretler (<, >)', gemiSabit: 'verilen gemi parçaları', su: 'verilen su kareleri', yildizlar: 'verilen yıldızlar' }[p[0]];
+      else if (p[0] === 'ipucu') ad = 'bir ipucu';
+      else if (p[0] === 'bolge' && p.length >= 3) { r = +p[1]; c = +p[2]; ad = HARF[c] + (r + 1) + ' bölgesi'; }
       out.push({ r, c, ad, x, y });
     }
     return out;
@@ -3337,7 +3461,7 @@ ${ornek}`;
   // ---------------------------------------------------------------- okuma
   async function oku(kutu, pay) {
     son = { kutu, pay };
-    const tipSecili = $('#okuTur').value, yol = $('#okuyan').value, claudeIle = YZ && ((yol === 'claude' && anahtar()) || (yol === 'uyelik' && ornekleyici));
+    const tipSecili = $('#okuTur').value, yol = $('#okuyan').value, claudeIle = (yol === 'yerel' && yerelHazir) || (YZ && ((yol === 'claude' && anahtar()) || (yol === 'uyelik' && ornekleyici)));
     durum(tipSecili ? 'Okunuyor…' : 'Tür bulunuyor ve okunuyor… (birkaç saniye sürebilir)');
     await bekle();
     // 1) program okuması
@@ -3349,7 +3473,7 @@ ${ornek}`;
     if (claudeIle) {
       durum('Claude resmi okuyor… (10-60 saniye sürebilir)');
       try {
-        const C = yol === 'uyelik' ? await uyelikOku(kutu, tipSecili || null, yerel ? yerel.P : null) : await claudeOku(kutu, tipSecili || null, yerel ? yerel.P : null);
+        const C = yol === 'yerel' ? await yerelOku(kutu, tipSecili || null, yerel ? yerel.P : null) : yol === 'uyelik' ? await uyelikOku(kutu, tipSecili || null, yerel ? yerel.P : null) : await claudeOku(kutu, tipSecili || null, yerel ? yerel.P : null);
         if (tipSecili && C.tip !== tipSecili) C.tip = tipSecili;
         claudeSup = (C.emin_degil || []).filter((s) => s && s.r != null).map((s) => ({ r: +s.r, c: +s.c, t: s.not || '?' }));
         delete C.emin_degil;
@@ -3403,12 +3527,1084 @@ ${ornek}`;
   window.OkuyucuArayuz = {
     ac, dosyaAc,
     turTahmin: (kutu) => turTahmin(kutu).map((x) => ({ tip: x.tip, puan: x.puan, k: x.k })),
+    ic: { yerelHazir: () => yerelHazir, yerelIste, claudeIstem, jsonAl, jpeg, farklar, pdfYukle, ipucuSay,
+      tahmin: (I2, kutu, pay, haric) => { const eskiI = I; I = I2; try { return turTahmin(kutu, pay, haric); } finally { I = eskiI; } } },
     _I: () => I, _adaylar: () => adaylar.map((a) => Object.assign({ olcek }, a)), _farklar: farklar, _istem: claudeIstem,
   };
 })();
 
 </script>
-<script>document.getElementById("fotoOku").onclick = () => OkuyucuArayuz.ac();</script>
+<script>
+// kitapcik_oku.js — TAZOF kitapçık sorularını (PDF'ten çıkan temiz çizimi) YAPAY ZEKÂSIZ okur.
+//  · şıklar: "A-  B-  C-  D-" etiketlerinin sağındaki sayı / renkli daire / şekil / kare / patika çizgisi
+//  · desen ipuçlu türler: Numbers, Colours, Metaforms (ipucu çizimleri, yanlarındaki öğeler, Çözüm tablosu)
+// Eleme kitapçıklarından (İlkokul, Jr, 5-6, 7-8) öğrenilen düzen: ipucu = birim karelerden çizim, öğeler çizimin
+// SOLUNDA (renkli daireler / alt alta sayılar / tek şekil), Numbers işlemi çizimin ALTINDA ("★+★ = 13"),
+// "Çözüm:" tablosunda soru kareleri açık mavi, Colours'ta "Kullanılan renkler" kutusu.
+(function () {
+  'use strict';
+  const U = () => window.Okuyucu._;
+  const medyan = (A) => { if (!A.length) return 0; const B = A.slice().sort((x, y) => x - y); return B[B.length >> 1]; };
+
+  // ---------------------------------------------------------------- renkler
+  // kitapçıklarda ölçülen renkler (aynı ada birden çok örnek olabilir)
+  const ORNEK = [
+    ['sarı', 255, 235, 61], ['sarı', 250, 220, 40], ['kırmızı', 189, 32, 19], ['kırmızı', 255, 46, 23], ['kırmızı', 220, 30, 30],
+    ['pembe', 251, 49, 153], ['pembe', 236, 0, 140], ['turuncu', 255, 125, 36], ['turuncu', 245, 140, 20], ['gri', 196, 196, 199], ['gri', 170, 170, 172],
+    ['siyah', 44, 46, 53], ['siyah', 20, 20, 20], ['mavi', 0, 185, 242], ['mavi', 40, 170, 230], ['lacivert', 16, 38, 148], ['lacivert', 40, 50, 120],
+    ['yeşil', 0, 171, 79], ['yeşil', 40, 160, 60], ['mor', 128, 50, 160], ['mor', 150, 60, 190], ['kahverengi', 140, 90, 40], ['beyaz', 255, 255, 255],
+  ];
+  function renkAd(r, g, b, izin) {
+    let en = null, ed = 1e12;
+    for (const [ad, R, G, B] of ORNEK) {
+      if (izin && !izin.includes(ad)) continue;
+      const d = 2 * (r - R) ** 2 + 4 * (g - G) ** 2 + 3 * (b - B) ** 2;
+      if (d < ed) { ed = d; en = ad; }
+    }
+    return en;
+  }
+  // piksel sınıfı: 0 beyaz, 1 koyu (siyah/gri mürekkep), 2 renkli, 3 açık gri
+  function siniflar(I) {
+    const N = I.w * I.h, K = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      const r = I.R[i], g = I.G[i], b = I.B[i], mx = Math.max(r, g, b), mn = Math.min(r, g, b), s = mx ? (mx - mn) / mx : 0;
+      if (mx > 228 && s < 0.12) K[i] = 0;
+      else if (mx < 70 || (s < 0.3 && mx < 135)) K[i] = 1;
+      else if (s >= 0.25) K[i] = 2;
+      else K[i] = 3;
+    }
+    return K;
+  }
+  const soruMavisi = (r, g, b) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b); return mx > 215 && b >= g && g > r + 40 && (mx - mn) / mx > 0.25 && (mx - mn) / mx < 0.7 && r > 80; };
+
+  // bölgedeki piksellerin özeti
+  function bolgeOzet(C, K, x0, y0, x1, y1) {
+    x0 = Math.max(0, Math.round(x0)); y0 = Math.max(0, Math.round(y0)); x1 = Math.min(C.w, Math.round(x1)); y1 = Math.min(C.h, Math.round(y1));
+    const o = { n: 0, koyu: 0, renk: 0, griA: 0, yesil: 0, lac: 0, soru: 0, R: 0, G: 0, B: 0, x0, y0, x1, y1 };
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = y * C.w + x, k = K[i]; o.n++;
+      if (k === 1) o.koyu++;
+      else if (k === 3) o.griA++;
+      else if (k === 2) {
+        const r = C.R[i], g = C.G[i], b = C.B[i];
+        if (soruMavisi(r, g, b)) { o.soru++; continue; }
+        o.renk++; o.R += r; o.G += g; o.B += b;
+        if (g > r + 30 && g > b + 10) o.yesil++;
+        if (b > r + 50 && b > g + 50 && Math.max(r, g, b) < 190) o.lac++;
+      }
+    }
+    return o;
+  }
+
+  // ---------------------------------------------------------------- şekil (bir maskede tek nesne)
+  // M: Uint8Array (w×h), b: kutu → {tur:'kare'|'daire'|'üçgen'|'kalem', dolu: oran}
+  function sekilTani(M, w, b) {
+    // dış dolgu: kutunun dışından ulaşılamayan her yer şeklin içidir (içi boş çizgi şekiller de dolu sayılır)
+    const W = b.w + 2, H = b.h + 2, G = new Uint8Array(W * H);
+    for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) if (M[(b.y0 + y) * w + b.x0 + x]) G[(y + 1) * W + x + 1] = 1;
+    const st = [0]; G[0] = 2;
+    while (st.length) { const j = st.pop(), x = j % W, y = (j - x) / W; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue; const q = yy * W + xx; if (!G[q]) { G[q] = 2; st.push(q); } } }
+    let a = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, ust = 0, alt = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (G[y * W + x] !== 2) {
+      a++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+      if (y < H * 0.3) ust++; if (y > H * 0.7) alt++;
+    }
+    const dolu = a / (b.w * b.h), mx = sx / a, my = sy / a, vx = sxx / a - mx * mx, vy = syy / a - my * my, cxy = sxy / a - mx * my, kor = cxy / Math.sqrt(vx * vy || 1);
+    if (Math.abs(kor) > 0.55 && dolu < 0.6) return { tur: 'kalem', dolu };
+    if (dolu > 0.88) return { tur: 'kare', dolu };
+    if (dolu > 0.66 && Math.abs(ust - alt) < a * 0.12) return { tur: 'daire', dolu };
+    if (dolu > 0.35 && dolu <= 0.66 && alt > ust * 1.5) return { tur: 'üçgen', dolu };
+    if (dolu > 0.66) return { tur: 'daire', dolu };
+    return { tur: '?', dolu };
+  }
+  // bir kutudaki (renkli ya da koyu) nesnenin maskesi
+  function nesneMaske(C, K, x0, y0, x1, y1, kosul) {
+    x0 = Math.max(0, Math.round(x0)); y0 = Math.max(0, Math.round(y0)); x1 = Math.min(C.w, Math.round(x1)); y1 = Math.min(C.h, Math.round(y1));
+    const w = x1 - x0, h = y1 - y0, M = new Uint8Array(Math.max(1, w * h));
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y0 + y) * C.w + x0 + x; if (kosul(K[i], i)) M[y * w + x] = 1; }
+    return { M, w, h, x0, y0 };
+  }
+  // X işareti mi: koyu pikseller iki köşegen üzerinde
+  function xMi(N) {
+    const { M, w, h } = N; let x0 = w, y0 = h, x1 = -1, y1 = -1, n = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (M[y * w + x]) { n++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (n < 10 || x1 - x0 < 5 || y1 - y0 < 5) return false;
+    let k = 0;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (M[y * w + x]) { const u = (x - x0) / (x1 - x0), v = (y - y0) / (y1 - y0); if (Math.min(Math.abs(u - v), Math.abs(u + v - 1)) < 0.2) k++; }
+    const dolu = n / ((x1 - x0 + 1) * (y1 - y0 + 1));
+    return k > n * 0.85 && dolu < 0.45 && (x1 - x0) / (y1 - y0) > 0.6 && (x1 - x0) / (y1 - y0) < 1.6;
+  }
+  function kutuBul(N) {
+    const { M, w, h } = N; let x0 = w, y0 = h, x1 = -1, y1 = -1, n = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (M[y * w + x]) { n++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    return n ? { x0, y0, x1, y1, w: x1 - x0 + 1, h: y1 - y0 + 1, n } : null;
+  }
+
+  // ---------------------------------------------------------------- analiz
+  // C: soru çerçevesinin resmi (Okuyucu.resimden). Sonuç: hücreler, çizimler, şık etiketleri…
+  function analiz(C) {
+    const K = siniflar(C), { w, h } = C, D = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) D[i] = K[i] === 1 ? 1 : 0;
+    const A = { C, K, D, w, h };
+    A.etiket = etiketler(A);
+    A.altSinir = A.etiket.length ? Math.min(...A.etiket.map((e) => e.y0)) : h;
+    A.hucre = hucreler(A);
+    A.cizim = cizimler(A);
+    return A;
+  }
+
+  // ---- şık etiketleri: kalın "A" + kısa "-"
+  function etiketler(A) {
+    const { D, w, h } = A, { L, out } = U().bilesenler(D, w, h, 8);
+    const harf = out.filter((b) => b.h >= 12 && b.h <= 80 && b.w / b.h > 0.55 && b.w / b.h < 1.45 && b.y0 > h * 0.3);
+    const tire = out.filter((b) => b.w > b.h * 1.6 && b.h <= 14 && b.w >= 5 && b.y0 > h * 0.3);
+    const E = [];
+    for (const b of harf) {
+      const t = tire.find((q) => q.x0 - b.x1 >= -2 && q.x0 - b.x1 < b.h * 0.7 && q.cy > b.y0 + b.h * 0.3 && q.cy < b.y0 + b.h * 0.8 && q.w < b.h * 1.0 && q.w > b.h * 0.15);
+      if (!t) continue;
+      const r = U().tani(D, w, b, L, 'ABCDE');
+      if (!r || !'ABCDE'.includes(r.ch) || r.d > 0.09) continue;
+      E.push({ harf: r.ch, d: r.d, x0: b.x0, y0: b.y0, x1: t.x1, y1: b.y1, h: b.h, cy: b.cy });
+    }
+    // her harften bir tane: aynı satır düzeninde olan en iyi eşleşme
+    const sec = [];
+    for (const ch of 'ABCDE') { const L2 = E.filter((e) => e.harf === ch).sort((a, b) => a.d - b.d); if (L2[0]) sec.push(L2[0]); }
+    if (!sec.some((e) => e.harf === 'A') || sec.length < 2) return [];
+    const hm = medyan(sec.map((e) => e.h));
+    return sec.filter((e) => e.h > hm * 0.7 && e.h < hm * 1.4);
+  }
+
+  // ---- birim kareler: uzun çizgilerle çevrili, içi (çizgisiz) kare bölgeler
+  function hucreler(A) {
+    const { D, w, h } = A;
+    const tur = (Lr) => {
+      const HM = U().kosuMaske(D, w, h, Lr, false), VM = U().kosuMaske(D, w, h, Lr, true), B = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) B[i] = HM[i] || VM[i] ? 0 : 1;
+      const { out } = U().bilesenler(B, w, h, 150);
+      const S = out.filter((b) => b.w >= 22 && b.h >= 22 && b.w < w * 0.25 && b.h < h * 0.35 && Math.abs(b.w - b.h) <= 0.16 * Math.max(b.w, b.h) && b.a >= 0.82 * b.w * b.h && b.x0 > 0 && b.y0 > 0 && b.x1 < w - 1 && b.y1 < h - 1 && b.y1 < A.altSinir);
+      return { S, LM: { HM, VM } };
+    };
+    let r = tur(20);
+    if (!r.S.length) return [];
+    const s = medyan(r.S.map((b) => b.w));
+    r = tur(Math.max(20, Math.round(s * 0.8))); // karedeki büyük nokta çizgi sanılmasın
+    A.LM = r.LM;
+    return r.S.filter((a) => !r.S.some((b) => b !== a && b.x0 <= a.x0 && b.y0 <= a.y0 && b.x1 >= a.x1 && b.y1 >= a.y1)).map((b) => ({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, s: (b.w + b.h) / 2, cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2 }));
+  }
+  // komşu kareler → çizim (polyomino / tablo)
+  function cizimler(A) {
+    const H = A.hucre, p = H.map((_, i) => i), bul = (x) => (p[x] === x ? x : (p[x] = bul(p[x])));
+    for (let i = 0; i < H.length; i++) for (let j = i + 1; j < H.length; j++) {
+      const a = H[i], b = H[j], s = Math.max(a.s, b.s), dx = Math.abs(a.cx - b.cx), dy = Math.abs(a.cy - b.cy);
+      if (Math.abs(a.s - b.s) > s * 0.15) continue;
+      if ((dx < s * 0.25 && dy > s * 0.8 && dy < s * 1.3) || (dy < s * 0.25 && dx > s * 0.8 && dx < s * 1.3) || (dx > s * 0.8 && dx < s * 1.3 && dy > s * 0.8 && dy < s * 1.3)) p[bul(i)] = bul(j); // köşeden değen kareler de (merdiven desenler)
+    }
+    const G = new Map(); H.forEach((c, i) => { const r = bul(i); if (!G.has(r)) G.set(r, []); G.get(r).push(c); });
+    return [...G.values()].map((L) => {
+      const s = medyan(L.map((c) => c.s));
+      const adim = (() => { const d = []; for (const a of L) for (const b of L) { const dx = Math.abs(a.cx - b.cx), dy = Math.abs(a.cy - b.cy); if (dx > s * 0.8 && dx < s * 1.3) d.push(dx); if (dy > s * 0.8 && dy < s * 1.3) d.push(dy); } return d.length ? medyan(d) : s + 3; })();
+      const cx0 = Math.min(...L.map((c) => c.cx)), cy0 = Math.min(...L.map((c) => c.cy));
+      L.forEach((c) => { c.r = Math.round((c.cy - cy0) / adim); c.c = Math.round((c.cx - cx0) / adim); });
+      return { L, s, adim, x0: Math.min(...L.map((c) => c.x0)) - 2, y0: Math.min(...L.map((c) => c.y0)) - 2, x1: Math.max(...L.map((c) => c.x1)) + 2, y1: Math.max(...L.map((c) => c.y1)) + 2, n: Math.max(...L.map((c) => c.r)) + 1, m: Math.max(...L.map((c) => c.c)) + 1 };
+    });
+  }
+
+  // ---------------------------------------------------------------- desen ipuçlu türler
+  function hucreIci(A, c) { const k = c.s * 0.12; return bolgeOzet(A.C, A.K, c.x0 + k, c.y0 + k, c.x1 - k, c.y1 + 1 - k); }
+  // Metaforms parçası (renkli dolu şekil / kalem / içi boş şekil) → {tur:'p'|'r'|'s', v, ad}
+  function mfNesne(A, x0, y0, x1, y1) {
+    const MF = window.Motor.MF, { C, K } = A;
+    const O = bolgeOzet(C, K, x0, y0, x1, y1);
+    const renkli = O.renk > O.n * 0.04;
+    const N = nesneMaske(C, K, x0, y0, x1, y1, (k) => k !== 0);
+    const b = kutuBul(N); if (!b) return null;
+    const bb = { x0: b.x0, y0: b.y0, w: b.w, h: b.h };
+    const sk = sekilTani(N.M, N.w, bb);
+    if (renkli) {
+      const ad = renkAd(O.R / O.renk, O.G / O.renk, O.B / O.renk, MF.renk);
+      const ri = MF.renk.indexOf(ad);
+      if (sk.tur === 'kalem' || (O.koyu > O.renk * 0.35 && sk.dolu < 0.6)) return { tur: 'r', v: ri, ad };
+      // renkli şeklin kendi maskesi (kenar çizgisi dahil)
+      const N2 = nesneMaske(C, K, x0, y0, x1, y1, (k) => k === 2 || k === 1);
+      const b2 = kutuBul(N2); const sk2 = b2 ? sekilTani(N2.M, N2.w, { x0: b2.x0, y0: b2.y0, w: b2.w, h: b2.h }) : sk;
+      const si = MF.sekil.indexOf(sk2.tur);
+      if (si < 0) return null;
+      return { tur: 'p', v: ri * 3 + si, ad: `${ad} ${sk2.tur}` };
+    }
+    const si = MF.sekil.indexOf(sk.tur);
+    if (si < 0) return null;
+    return { tur: 's', v: si, ad: sk.tur };
+  }
+  function hucreKod(A, c, tip) {
+    const O = hucreIci(A, c), k = c.s * 0.12;
+    const N = nesneMaske(A.C, A.K, c.x0 + k, c.y0 + k, c.x1 + 1 - k, c.y1 + 1 - k, (q) => q === 1);
+    const koyuX = O.koyu > O.n * 0.015 && xMi(N);
+    if (tip === 'metaforms' && !koyuX && O.koyu > O.n * 0.28) return '*'; // taralı kare
+    if (tip === 'colours') {
+      if (koyuX) return 'x';
+      if (O.renk > O.n * 0.05) {
+        // dolu yuvarlak nokta = o renk; ince yeşil tik = işaret
+        const N2 = nesneMaske(A.C, A.K, c.x0 + k, c.y0 + k, c.x1 + 1 - k, c.y1 + 1 - k, (q) => q === 2), b = kutuBul(N2);
+        const yuvarlak = b && b.n > b.w * b.h * 0.62 && b.w / b.h > 0.8 && b.h / b.w > 0.8;
+        if (!yuvarlak && O.yesil > O.n * 0.02) return '*';
+        return 'v:' + renkAd(O.R / O.renk, O.G / O.renk, O.B / O.renk);
+      }
+      if (O.yesil > O.n * 0.02) return '*';
+      if (O.koyu > O.n * 0.05) return 'v:siyah';
+      if (O.griA > O.n * 0.05) return 'v:gri';
+      return '.';
+    }
+    if (tip === 'numbers') {
+      if (O.lac > O.n * 0.03) return '*';
+      if (koyuX) return 'x';
+      if (O.koyu > O.n * 0.015) {
+        const Y = U().yaziOku(A.C, c.x0 + k, c.y0 + k, c.x1 - k, c.y1 - k, '0123456789', { hucre: c.s, minH: 0.25 }).filter((t) => /^\d+$/.test(t.t));
+        if (Y[0]) return 'v:' + Y[0].t;
+      }
+      return '.';
+    }
+    // metaforms
+    if (koyuX) return 'x';
+    if (O.renk > O.n * 0.02 || O.koyu > O.n * 0.02) {
+      const z = mfNesne(A, c.x0 + k, c.y0 + k, c.x1 + 1 - k, c.y1 + 1 - k);
+      if (z) return `${z.tur}:${z.v}`;
+    }
+    return '.';
+  }
+  // çizimin solundaki öğeler: bulmaca alanındaki (karelerin dışındaki) parçalar sağındaki en yakın çizime dağıtılır
+  function ogeDagit(A, ipC, tip, T) {
+    const { C, K, w } = A, s = medyan(ipC.map((g) => g.s));
+    const ic = (x, y) => ipC.concat(T ? [T.g] : []).some((g) => x >= g.x0 - 3 && x <= g.x1 + 3 && y >= g.y0 - 3 && y <= g.y1 + 3);
+    const ust = 0, alt = A.altSinir - 2;
+    const N = nesneMaske(C, K, 0, ust, w, alt, (k, i) => k !== 0 && !ic(i % w, Math.floor(i / w)));
+    const { out } = U().bilesenler(N.M, N.w, N.h, 25);
+    let B = out.filter((b) => b.h > s * 0.2 && b.w > s * 0.12 && b.h < s * 1.25 && b.w < s * 1.25).map((b) => ({ x0: b.x0, y0: b.y0 + ust, x1: b.x1, y1: b.y1 + ust, cx: b.cx, cy: b.cy + ust, w: b.w, h: b.h }));
+    if (tip === 'metaforms') {
+      // kalem gibi birkaç parçalı öğeleri birleştir
+      let degisti = true;
+      while (degisti) {
+        degisti = false;
+        for (let i = 0; i < B.length && !degisti; i++) for (let j = i + 1; j < B.length && !degisti; j++) {
+          const a = B[i], b = B[j], g = s * 0.12;
+          if (a.x0 - g <= b.x1 && b.x0 - g <= a.x1 && a.y0 - g <= b.y1 && b.y0 - g <= a.y1) {
+            const x0 = Math.min(a.x0, b.x0), y0 = Math.min(a.y0, b.y0), x1 = Math.max(a.x1, b.x1), y1 = Math.max(a.y1, b.y1);
+            B.splice(j, 1); B[i] = { x0, y0, x1, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0 + 1, h: y1 - y0 + 1 }; degisti = true;
+          }
+        }
+      }
+      B = B.filter((b) => b.w < s * 1.3 && b.h < s * 1.3);
+    } else B = B.filter((b) => b.w / b.h > 0.7 && b.h / b.w > 0.7);
+    const M = new Map(ipC.map((g) => [g, []]));
+    for (const b of B) {
+      if (T && b.cx > T.g.x0 - s && b.cy > T.g.y0 - s * 1.5) continue; // çözüm tablosu / renk kutusu tarafı
+      let en = null, ed = 1e9;
+      for (const g of ipC) {
+        const gap = g.x0 - b.x1; if (gap < -2 || gap > s * 1.9) continue;
+        const dy = b.cy < g.y0 ? g.y0 - b.cy : b.cy > g.y1 ? b.cy - g.y1 : 0; if (dy > s * 1.3) continue;
+        const d = gap + dy * 3; if (d < ed) { ed = d; en = g; }
+      }
+      if (en) M.get(en).push(b);
+    }
+    for (const L of M.values()) L.sort((a, b) => a.cy - b.cy);
+    return M;
+  }
+  function ogeAd(A, b, tip) {
+    const { C, K } = A;
+    if (tip === 'colours') {
+      const O = bolgeOzet(C, K, b.x0 + b.w * 0.25, b.y0 + b.h * 0.25, b.x1 - b.w * 0.25, b.y1 - b.h * 0.25);
+      return O.renk > O.n * 0.3 ? renkAd(O.R / O.renk, O.G / O.renk, O.B / O.renk) : O.koyu > O.griA ? 'siyah' : 'gri';
+    }
+    const z = mfNesne(A, b.x0 - 1, b.y0 - 1, b.x1 + 2, b.y1 + 2);
+    return z ? (z.tur === 'p' ? z.ad : z.tur === 'r' ? window.Motor.MF.renk[z.v] : window.Motor.MF.sekil[z.v]) : '';
+  }
+  function solSayilar(A, g) {
+    const { C } = A, s = g.s;
+    let sol = Math.max(0, g.x0 - s * 1.8);
+    for (const o of A.cizim) if (o !== g && o.x1 < g.x0 && o.y1 > g.y0 - s * 0.3 && o.y0 < g.y1 + s * 0.3) sol = Math.max(sol, o.x1 + 3);
+    const x0 = sol, x1 = g.x0 - 2, y0 = g.y0 - s * 0.35, y1 = g.y1 + s * 0.15;
+    if (x1 - x0 < 6) return [];
+    return U().yaziOku(C, x0, y0, x1, y1, '0123456789', { hucre: s * 1.2, minH: 0.2 }).filter((t) => /^\d+$/.test(t.t)).sort((a, b) => a.py - b.py).map((t) => t.t);
+  }
+  // Numbers: çizimin altındaki işlem ("★+★ = 13", "★x★ = 24", "★/★=★")
+  function islemOku(A, g) {
+    const { C, K } = A, s = g.s, x0 = g.x0 - s * 0.9, x1 = g.x1 + s * 0.9, y0 = g.y1 + 1, y1 = g.y1 + s * 0.75;
+    const N = nesneMaske(C, K, x0, y0, x1, y1, (k) => k !== 0);
+    const { out, L } = U().bilesenler(N.M, N.w, N.h, 6);
+    const B = out.filter((b) => b.h < s * 0.6 && b.y0 > 0);
+    if (!B.length) return '';
+    // ilk satır (en üstteki) yalnız
+    const ust = Math.min(...B.map((b) => b.cy)), S = B.filter((b) => b.cy < ust + s * 0.3).sort((a, b) => a.cx - b.cx);
+    const T = [];
+    for (const b of S) {
+      const O = bolgeOzet(C, K, N.x0 + b.x0, N.y0 + b.y0, N.x0 + b.x1 + 1, N.y0 + b.y1 + 1);
+      if (O.lac > O.n * 0.15) { T.push({ t: '★', b }); continue; }
+      T.push({ t: null, b });
+    }
+    if (!T.length || T[0].t !== '★') return '';
+    // koyu parçalar: işaret / = / rakamlar
+    const D = new Uint8Array(N.w * N.h); for (let i = 0; i < D.length; i++) D[i] = N.M[i] && A.K[(N.y0 + Math.floor(i / N.w)) * C.w + N.x0 + (i % N.w)] === 1 ? 1 : 0;
+    let metin = '';
+    for (let i = 0; i < T.length; i++) {
+      const { t, b } = T[i];
+      if (t) { metin += t; continue; }
+      // "=": iki yatay çubuk üst üste
+      const es = T.find((q, j) => j !== i && !q.t && Math.abs(q.b.cx - b.cx) < 3 && Math.abs(q.b.cy - b.cy) < s * 0.25 && b.w > b.h * 2 && q.b.w > q.b.h * 2);
+      if (es) { if (b.cy < es.b.cy) metin += '='; continue; }
+      if (b.w > b.h * 2.2) { metin += '-'; continue; }
+      const r = U().tani(N.M, N.w, b, L, '0123456789+x/');
+      metin += r.ch;
+    }
+    metin = metin.replace(/(\d)\s*(?=\d)/g, '$1');
+    const m = metin.match(/^(★(?:[+x/-]★)+)=(★|\d+)$/);
+    if (!m) return '';
+    const op = m[1].replace(/★/g, '')[0], sag = m[2];
+    if (op === '+') return sag === '★' ? '★' : sag;
+    if (op === 'x') return sag === '★' ? '×★' : '×' + sag;
+    if (op === '/') return sag === '★' ? '×★' : '/' + sag;
+    return sag === '★' ? '★' : '-' + sag;
+  }
+  // Çözüm tablosu: soru kareleri açık mavi
+  function cozumTablosu(A) {
+    let en = null;
+    for (const g of A.cizim) {
+      if (g.n !== g.m || g.L.length !== g.n * g.m || g.n < 3) continue;
+      const soru = g.L.filter((c) => { const O = hucreIci(A, c); return O.soru > O.n * 0.3; });
+      if (soru.length && (!en || g.L.length > en.g.L.length)) en = { g, soru: soru.map((c) => [c.r, c.c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]) };
+    }
+    return en;
+  }
+  // Colours: "Kullanılan renkler" kutusundaki daireler
+  function paletOku(A, T) {
+    const { C, K } = A, g = T.g, s = g.s;
+    const x0 = g.x0 - s * 1.5, x1 = g.x1 + s * 1.5, y0 = g.y1 + 3, y1 = Math.min(A.altSinir, g.y1 + s * 4);
+    const N = nesneMaske(C, K, x0, y0, x1, y1, (k) => k === 2 || k === 3 || k === 1);
+    const { out } = U().bilesenler(N.M, N.w, N.h, 30);
+    const B = out.filter((b) => b.w > s * 0.25 && b.w < s * 1.1 && b.h / b.w > 0.8 && b.w / b.h > 0.8 && b.a > b.w * b.h * 0.55);
+    if (B.length < 4) return null;
+    const hm = medyan(B.map((b) => b.h));
+    const sat = []; B.sort((a, b) => a.cy - b.cy).forEach((b) => { const r = sat.find((q) => Math.abs(q[0].cy - b.cy) < hm * 0.5); if (r) r.push(b); else sat.push([b]); });
+    const ad = [];
+    for (const r of sat) for (const b of r.sort((a, c) => a.cx - c.cx)) {
+      const O = bolgeOzet(C, K, N.x0 + b.x0 + b.w * 0.25, N.y0 + b.y0 + b.h * 0.25, N.x0 + b.x1 - b.w * 0.25, N.y0 + b.y1 - b.h * 0.25);
+      ad.push(O.renk > O.n * 0.3 ? renkAd(O.R / O.renk, O.G / O.renk, O.B / O.renk) : O.koyu > O.griA ? 'siyah' : 'gri');
+    }
+    return ad;
+  }
+  function desenli(A) {
+    const T = cozumTablosu(A);
+    if (!T) return null;
+    const ipC = A.cizim.filter((g) => g !== T.g && g.L.length <= 16 && g.n <= T.g.n && g.m <= T.g.n && Math.abs(g.s - medyan(A.cizim.filter((q) => q !== T.g).map((q) => q.s))) < g.s * 0.2);
+    if (ipC.length < 2) return null;
+    // tür: kare içerikleri
+    let yesil = 0, lac = 0, tarali = 0;
+    for (const g of ipC) for (const c of g.L) { const O = hucreIci(A, c); if (O.yesil > O.n * 0.02) yesil++; if (O.lac > O.n * 0.03) lac++; if (O.koyu > O.n * 0.28) tarali++; }
+    const tip = tarali > yesil && tarali > lac ? 'metaforms' : yesil >= lac ? (yesil ? 'colours' : null) : 'numbers';
+    const tipX = tip || (paletOku(A, T) ? 'colours' : null);
+    if (!tipX) return null;
+    const n = T.g.n;
+    const OG = tipX === 'numbers' ? null : ogeDagit(A, ipC, tipX, T);
+    const sirali = ipC.slice().sort((a, b) => (Math.abs(a.y0 - b.y0) > a.s * 1.5 ? a.y0 - b.y0 : a.x0 - b.x0));
+    const ipucu = sirali.map((g) => {
+      const desen = [...Array(n)].map(() => Array(n).fill(''));
+      for (const c of g.L) if (c.r < n && c.c < n) desen[c.r][c.c] = hucreKod(A, c, tipX);
+      const og = tipX === 'numbers' ? solSayilar(A, g) : OG.get(g).map((b) => ogeAd(A, b, tipX)).filter(Boolean);
+      const ip = { ogeler: tipX === 'numbers' ? og.join(' ') : og.join(', '), desen, toplam: tipX === 'numbers' ? islemOku(A, g) : '' };
+      return ip;
+    });
+    const P = { tip: tipX, n, m: n, ipucu, soru: T.soru, h: [...Array(n)].map(() => Array(n).fill('')), secenek: ['', '', '', ''] };
+    if (tipX === 'colours') { const R = paletOku(A, T); if (R && R.length === n * n) P.renkler = R; else P.renkler = window.Motor.RENK9.slice(); }
+    return P;
+  }
+
+  // ---------------------------------------------------------------- Sihirli Piramit
+  // daireler içinde rakamlar: 1, 2, 3, … rakamlı satırlar; satırın solunda renkli ok
+  // rakamın çevresinde daire çizgisi var mı → yarıçap (yoksa 0)
+  function halka(A, x0, y0, h) {
+    const { K, w } = A;
+    // dar rakamlarda (1) mürekkebin ortası dairenin ortası değil: merkez biraz kaydırılarak da denenir
+    for (const [ox, oy] of [[0, 0], [-h * 0.15, 0], [h * 0.15, 0], [-h * 0.3, 0], [h * 0.3, 0], [0, -h * 0.1], [0, h * 0.1]]) {
+      const x = x0 + ox, y = y0 + oy;
+      for (let rr = Math.round(h * 0.85); rr <= h * 1.9; rr += 2) {
+        let k = 0;
+        for (let a = 0; a < 32; a++) {
+          const c = Math.cos((a * Math.PI) / 16), s2 = Math.sin((a * Math.PI) / 16);
+          for (let d = -2; d <= 2; d++) { const xx = Math.round(x + (rr + d) * c), yy = Math.round(y + (rr + d) * s2); if (xx >= 0 && yy >= 0 && xx < w && yy < A.h && K[yy * w + xx] === 1) { k++; break; } }
+        }
+        if (k >= 26) return rr;
+      }
+    }
+    return 0;
+  }
+  function piramit(A) {
+    const { C, K } = A, alt = A.altSinir;
+    if (A.cizim.some((g) => g.L.length >= 9)) return null; // ızgaralı soru
+    const tek = (L) => L.filter((t) => /^[0-9]$/.test(t.t));
+    const Y0 = tek(U().yaziOku(C, 0, 0, C.w, alt, '0123456789', { hucre: 120, minH: 0.12 })).filter((t) => t.h * 120 > 12);
+    const H0 = Y0.map((t) => ({ t, R: halka(A, t.px, t.py, t.h * 120) })).filter((o) => o.R);
+    if (H0.length < 10) return null;
+    const R = medyan(H0.map((o) => o.R)), dh0 = medyan(H0.map((o) => o.t.h * 120));
+    // ikinci okuma: daire çizgileri rakam sanılmasın diye hücre ≈ daire çapı (birkaç değer denenir, en uzun üçgen alınır)
+    let en = [], dh = dh0;
+    for (const f of [1.0, 0.9, 1.1, 0.8]) {
+      const hucre = R * 2 * f;
+      const Y = tek(U().yaziOku(C, 0, 0, C.w, alt, '0123456789', { hucre, minH: (dh0 * 0.6) / hucre })).filter((t) => Math.abs(t.h * hucre - dh0) < dh0 * 0.3 && halka(A, t.px, t.py, t.h * hucre));
+      if (!Y.length) continue;
+      const dh1 = medyan(Y.map((t) => t.h * hucre));
+      const sat = U().kumeMerkez(Y.map((t) => t.py), dh1 * 0.5).map((g) => Y.filter((t) => Math.abs(t.py - g.c) < dh1 * 0.5).sort((p, q) => p.px - q.px));
+      for (let i = 0; i < sat.length; i++) { const L = []; for (let j = i; j < sat.length && sat[j].length === j - i + 1; j++) L.push(sat[j]); if (L.length > en.length) { en = L; dh = dh1; } }
+    }
+    if (en.length < 4) return null;
+    const dx = medyan(en.filter((L) => L.length > 1).map((L) => (L[L.length - 1].px - L[0].px) / (L.length - 1)));
+    if (en.some((L, i) => i && Math.abs(L[0].px - (en[i - 1][0].px - dx / 2)) > dx * 0.25)) return null;
+    const P = { tip: 'piramit', satirlar: en.map((L) => L.map((t) => t.t)), ok: [], n: en.length, m: 1, h: en.map(() => ['']), soru: [], secenek: ['', '', '', ''] };
+    en.forEach((L, r) => {
+      const y = L[0].py, x1 = Math.round(L[0].px - R * 1.15); let k = 0;
+      for (let yy = Math.round(y - dh * 0.5); yy < y + dh * 0.5; yy++) for (let x = Math.max(0, Math.round(x1 - R * 4)); x < x1; x++) { const i = yy * C.w + x; if (K[i] === 2) k++; }
+      if (k > dh * dh * 0.25) P.ok.push(r);
+    });
+    if (!P.ok.length) return null;
+    return P;
+  }
+
+  // ---------------------------------------------------------------- Pentomino
+  // kitapçıklardaki parça renkleri (ölçülmüş)
+  const PENTO_RENK = [['açık yeşil', 163, 207, 68], ['sarı', 255, 235, 61], ['açık mavi', 140, 225, 249], ['mavi', 0, 185, 242], ['kırmızı', 255, 46, 23], ['kırmızı', 208, 18, 27],
+    ['turuncu', 255, 125, 36], ['koyu yeşil', 62, 134, 120], ['lacivert', 16, 38, 148], ['pembe', 255, 89, 115], ['pembe', 244, 176, 190], ['yeşil', 0, 171, 79], ['yeşil', 18, 146, 63],
+    ['mor', 99, 112, 186], ['mor', 155, 27, 133], ['fuşya', 230, 0, 126], ['kahverengi', 139, 90, 43], ['gri', 163, 163, 163]];
+  const pentoAd = (r, g, b) => PENTO_RENK.reduce((a, [k, R, G, B]) => { const d = (r - R) ** 2 + (g - G) ** 2 + (b - B) ** 2; return d < a[1] ? [k, d] : a; }, ['', 1e12])[0];
+  // tablo: beyaz kareler + siyah (dolu) kareler; parçalar: tablonun dışında renkli, ince çizgili beşliler
+  function pentomino(A) {
+    const { C, K, w } = A;
+    const g = A.cizim.slice().sort((a, b) => b.L.length - a.L.length)[0];
+    if (!g || g.L.length < 8) return null;
+    const p = g.adim, cx0 = Math.min(...g.L.map((c) => c.cx)), cy0 = Math.min(...g.L.map((c) => c.cy));
+    // siyah karelerle tabloyu genişlet
+    const koyuMu = (r, c) => { const x = cx0 + c * p, y = cy0 + r * p, O = bolgeOzet(C, K, x - p * 0.35, y - p * 0.35, x + p * 0.35, y + p * 0.35); return O.koyu > O.n * 0.8; };
+    let r0 = 0, r1 = g.n - 1, c0 = 0, c1 = g.m - 1, buyu = true;
+    while (buyu) {
+      buyu = false;
+      const satir = (r) => { let k = 0; for (let c = c0; c <= c1; c++) if (koyuMu(r, c)) k++; return k; }, sutun = (c) => { let k = 0; for (let r = r0; r <= r1; r++) if (koyuMu(r, c)) k++; return k; };
+      if (cy0 + (r0 - 1) * p - p / 2 > 0 && satir(r0 - 1) >= 1 && sutun(c0) + 1) { const hepsi = [...Array(c1 - c0 + 1)].every((_, j) => koyuMu(r0 - 1, c0 + j) || g.L.some((q) => q.r === r0 - 1 && q.c === c0 + j)); if (hepsi) { r0--; buyu = true; } }
+      if (cy0 + (r1 + 1) * p + p / 2 < A.altSinir) { const hepsi = [...Array(c1 - c0 + 1)].every((_, j) => koyuMu(r1 + 1, c0 + j)); if (hepsi) { r1++; buyu = true; } }
+      if (cx0 + (c0 - 1) * p - p / 2 > 0) { const hepsi = [...Array(r1 - r0 + 1)].every((_, j) => koyuMu(r0 + j, c0 - 1)); if (hepsi) { c0--; buyu = true; } }
+      if (cx0 + (c1 + 1) * p + p / 2 < w) { const hepsi = [...Array(r1 - r0 + 1)].every((_, j) => koyuMu(r0 + j, c1 + 1)); if (hepsi) { c1++; buyu = true; } }
+    }
+    const n = r1 - r0 + 1, m = c1 - c0 + 1;
+    if (n < 3 || m < 3 || n > 12 || m > 12) return null;
+    const siyah = [...Array(n)].map(() => Array(m).fill(false)), soru = [];
+    let bosSay = 0;
+    for (let r = 0; r < n; r++) for (let c = 0; c < m; c++) {
+      const hc = g.L.find((q) => q.r === r + r0 && q.c === c + c0);
+      if (!hc) { if (koyuMu(r + r0, c + c0)) siyah[r][c] = true; else return null; continue; }
+      bosSay++;
+      const O = hucreIci(A, hc);
+      if (O.koyu > O.n * 0.02 || O.soru > O.n * 0.3) soru.push([r, c]);
+    }
+    // parçalar
+    const bx0 = cx0 + (c0 - 0.5) * p, bx1 = cx0 + (c1 + 0.5) * p, by0 = cy0 + (r0 - 0.5) * p, by1 = cy0 + (r1 + 0.5) * p;
+    const N = nesneMaske(C, K, 0, 0, w, A.altSinir - 4, (k, i) => { const x = i % w, y = Math.floor(i / w); return k !== 0 && !(x > bx0 - 4 && x < bx1 + 4 && y > by0 - 4 && y < by1 + 4); });
+    const { out, L } = U().bilesenler(N.M, N.w, N.h, 50);
+    const parca = [];
+    for (const b of out) {
+      const q = Math.sqrt(b.a / 5); if (q < p * 0.25 || q > p * 1.3) continue;
+      const R = Math.round(b.h / q), Cc = Math.round(b.w / q); if (R < 1 || Cc < 1 || R > 5 || Cc > 5 || R * Cc < 5) continue;
+      const H = []; let rr = 0, gg = 0, bb = 0, nn = 0;
+      for (let r = 0; r < R; r++) for (let c = 0; c < Cc; c++) {
+        let t = 0, k = 0; const x0 = b.x0 + (c + 0.3) * b.w / Cc, y0 = b.y0 + (r + 0.3) * b.h / R;
+        for (let y = Math.round(y0); y < y0 + b.h / R * 0.4; y++) for (let x = Math.round(x0); x < x0 + b.w / Cc * 0.4; x++) { k++; const i = y * N.w + x; if (L[i] === b.id && K[(N.y0 + y) * w + N.x0 + x] === 2) { t++; const j = (N.y0 + y) * w + N.x0 + x; rr += C.R[j]; gg += C.G[j]; bb += C.B[j]; nn++; } }
+        if (t > k * 0.6) H.push([r, c]);
+      }
+      if (H.length !== 5 || !nn) continue;
+      const harf = U().pentoHarf(H);
+      const rgb = [rr / nn, gg / nn, bb / nn].map(Math.round);
+      parca.push({ harf: harf || '', ad: pentoAd(...rgb), rgb, y: b.y0, x: b.x0, ...(harf ? {} : { sekil: U().sekilYaz(H) }) });
+    }
+    if (parca.length < 2 || !soru.length) return null;
+    // parçalar birbirinden farklı renkte olur (aynı renkte aynı biçim = başka türün çizimi, ör. Amiral filosu)
+    for (let i = 0; i < parca.length; i++) for (let j = i + 1; j < parca.length; j++) { const a = parca[i].rgb, b = parca[j].rgb; if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) < 30) return null; }
+    parca.sort((a, b) => (Math.abs(a.y - b.y) > p ? a.y - b.y : a.x - b.x));
+    // aynı ada düşen renkler ayrılsın
+    const ad = new Map(); parca.forEach((q) => { const k = ad.get(q.ad) || 0; ad.set(q.ad, k + 1); if (k) q.ad = q.ad + ' ' + (k + 1); });
+    const parcalar = parca.map(({ harf, ad: a, rgb, sekil }) => (sekil ? { harf, ad: a, rgb, sekil } : { harf, ad: a, rgb }));
+    return { tip: 'pentomino', n, m, siyah, soru, parcalar, ayna: true, h: [...Array(n)].map(() => Array(m).fill('')), secenek: ['', '', '', ''] };
+  }
+
+  // ---------------------------------------------------------------- şıklar
+  const SAYILI = ['sudoku', 'bolgesel', 'futoshiki', 'kendoku', 'apartmanlar', 'yildiz', 'islem', 'kakuro', 'carpmaca', 'piramit', 'cit', 'numbers'];
+  function siklar(A, tip, P) {
+    const E = A.etiket; if (!E.length) return null;
+    const { C, K, w } = A, hm = medyan(E.map((e) => e.h));
+    const satirlar = []; E.slice().sort((a, b) => a.cy - b.cy).forEach((e) => { const r = satirlar.find((q) => Math.abs(q[0].cy - e.cy) < hm * 0.6); if (r) r.push(e); else satirlar.push([e]); });
+    const ara = satirlar.length > 1 ? medyan(satirlar.slice(1).map((r, i) => r[0].cy - satirlar[i][0].cy)) : hm * 5;
+    const yar = Math.min(ara * 0.46, hm * 2.2);
+    const sonuc = {};
+    for (const e of E) {
+      const ayni = E.filter((q) => q !== e && Math.abs(q.cy - e.cy) < hm * 0.6 && q.x0 > e.x1).sort((a, b) => a.x0 - b.x0);
+      const x0 = e.x1 + 2, x1 = ayni.length ? ayni[0].x0 - hm * 0.3 : w - 6, y0 = e.cy - yar, y1 = e.cy + yar;
+      if (tip === '?sayi') {
+        // şık sayı mı: rakam şablonları harf şablonlarından belirgin iyi uymalı
+        const d = (izin) => { const Y = U().yaziOku(C, x0, y0, x1, y1, izin, { hucre: y1 - y0, minH: 0.18 }); return Y.length ? Math.max(...Y.map((t) => t.d)) : 9; };
+        const dn = d('0123456789'), dh = d('ABCDEFGH');
+        sonuc[e.harf] = dn < 9 && dn < dh * 0.7 ? '1' : '';
+        continue;
+      }
+      sonuc[e.harf] = sikOku(A, tip, P, x0, y0, x1, y1, hm);
+    }
+    const H = 'ABCDE', son = Math.max(...E.map((e) => H.indexOf(e.harf)));
+    return [...Array(Math.max(4, son + 1))].map((_, i) => sonuc[H[i]] || '');
+  }
+  function sikOku(A, tip, P, x0, y0, x1, y1, hm) {
+    const { C, K } = A;
+    if (SAYILI.includes(tip)) {
+      const Y = U().yaziOku(C, x0, y0, x1, y1, '0123456789', { hucre: (y1 - y0), minH: 0.18 }).filter((t) => /^\d+$/.test(t.t)).sort((a, b) => a.px - b.px);
+      if (!Y.length) return '';
+      // ilk sayı (yan yana rakamlar birleşmiş olur)
+      return Y[0].t;
+    }
+    if (tip === 'abc' || tip === 'karalama' || tip === 'amiral' || tip === '?bdg') {
+      // ABC: harfler; Kare Karalama: D (dolu) / B (boş); Amiral: G (gemi) / B (boş); '?bdg': türü ayırmak için
+      const izin = tip === 'abc' ? 'ABCDEFGH' : tip === 'karalama' ? 'BD' : tip === 'amiral' ? 'BG' : 'BDG';
+      const Y = U().yaziOku(C, x0, y0, x1, y1, izin, { hucre: (y1 - y0), minH: 0.18 }).sort((a, b) => a.px - b.px);
+      return Y.map((t) => t.t).join('').replace(/[^A-H]/g, '');
+    }
+    const N = nesneMaske(C, K, x0, y0, x1, y1, (k) => k !== 0);
+    const { out, L } = U().bilesenler(N.M, N.w, N.h, 20);
+    let B = out.filter((b) => ((b.h > hm * 0.45 && b.w > hm * 0.2) || (tip === 'patika' && b.w > hm * 0.8 && b.h > 3)) && b.x0 > 0 && b.x1 < N.w - 1).sort((a, b) => a.cx - b.cx);
+    if (!B.length) return '';
+    const ort = (b) => bolgeOzet(C, K, N.x0 + b.x0 + b.w * 0.2, N.y0 + b.y0 + b.h * 0.2, N.x0 + b.x1 - b.w * 0.2, N.y0 + b.y1 - b.h * 0.2);
+    if (tip === 'colours') {
+      return B.filter((b) => b.w / b.h > 0.75 && b.h / b.w > 0.75).map((b) => { const O = ort(b); return O.renk > O.n * 0.3 ? renkAd(O.R / O.renk, O.G / O.renk, O.B / O.renk, P && P.renkler) : O.koyu > O.griA ? 'siyah' : 'gri'; }).join(', ');
+    }
+    if (tip === 'metaforms') {
+      return B.map((b) => { const z = mfNesne(A, N.x0 + b.x0 - 1, N.y0 + b.y0 - 1, N.x0 + b.x1 + 2, N.y0 + b.y1 + 2); return z && z.tur === 'p' ? z.ad : '?'; }).join(', ');
+    }
+    if (tip === 'pentomino') {
+      const b = B[0], O = ort(b);
+      if (!O.renk && !O.soru) return '';
+      const r = O.renk ? O.R / O.renk : 140, g = O.renk ? O.G / O.renk : 225, bl = O.renk ? O.B / O.renk : 249;
+      // parçalardan rengi en yakın olanın adı (parça adları programın kendi renk adlarıdır)
+      const RN = U().RENKLER;
+      if (P && P.parcalar && P.parcalar.length) {
+        let en = null, ed = 1e12;
+        for (const q of P.parcalar) { const c = q.rgb || RN[q.ad]; if (!c) continue; const d = (r - c[0]) ** 2 + (g - c[1]) ** 2 + (bl - c[2]) ** 2; if (d < ed) { ed = d; en = q; } }
+        if (en && ed < 60 * 60 * 3) return en.ad;
+      }
+      return pentoAd(r, g, bl);
+    }
+    if (tip === 'patika') {
+      // yan yana değen çizgiler tek parça olabilir: kare genişliğine göre böl
+      const kose = B.filter((b) => b.w / b.h > 0.6 && b.h / b.w > 0.6);
+      const adim = kose.length ? medyan(kose.map((b) => b.w)) : medyan(B.map((b) => Math.min(b.w, b.h * 1.2)));
+      let t = '';
+      for (const b of B) {
+        const k = b.w > b.h * 1.4 && b.w > adim * 1.5 ? Math.round(b.w / adim) : 1;
+        for (let j = 0; j < k; j++) {
+          const x0 = b.x0 + Math.round((j * b.w) / k), x1 = b.x0 + Math.round(((j + 1) * b.w) / k) - 1;
+          t += patikaGlif(N, L, { id: b.id, x0, x1, y0: b.y0, y1: b.y1, w: x1 - x0 + 1, h: b.h, a: null });
+        }
+      }
+      return t;
+    }
+    return '';
+  }
+  function patikaGlif(N, L, b) {
+    const say = (x0, y0, x1, y1) => { let k = 0, n = 0; for (let y = Math.round(y0); y < y1; y++) for (let x = Math.round(x0); x < x1; x++) { n++; if (L[y * N.w + x] === b.id) k++; } return n ? k / n : 0; };
+    // sıkı kutu (bölünmüş parçada boşluklar olabilir)
+    let x0 = b.x1, x1 = b.x0, y0 = b.y1, y1 = b.y0, a = 0;
+    for (let y = b.y0; y <= b.y1; y++) for (let x = b.x0; x <= b.x1; x++) if (L[y * N.w + x] === b.id) { a++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (!a) return '';
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (h > w * 1.8) return '│';
+    if (w > h * 1.8) return '─';
+    if (a > w * h * 0.8) return '■';
+    const t = 0.22, sol = say(x0, y0, x0 + w * t, y1 + 1), sag = say(x1 + 1 - w * t, y0, x1 + 1, y1 + 1), ust = say(x0, y0, x1 + 1, y0 + h * t), alt = say(x0, y1 + 1 - h * t, x1 + 1, y1 + 1);
+    const v = sol > sag ? 'l' : 'r', hz = ust > alt ? 'u' : 'd';
+    return v === 'l' ? (hz === 'd' ? '└' : '┌') : hz === 'u' ? '┐' : '┘';
+  }
+
+  // ---------------------------------------------------------------- dış arayüz
+  // kaynak: sayfa canvas'ı, a: soru çerçevesi {x0,y0,x1,y1}
+  function cerceveResmi(kaynak, a) {
+    const W = Math.round(a.x1 - a.x0), H = Math.round(a.y1 - a.y0), k = Math.min(2, Math.max(1, 1500 / W));
+    const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(kaynak, a.x0, a.y0, W, H, 0, 0, c.width, c.height);
+    return window.Okuyucu.resimden(c, 3000);
+  }
+  function oku(kaynak, a) {
+    const A = analiz(cerceveResmi(kaynak, a));
+    let P = null;
+    for (const f of [desenli, piramit, pentomino]) {
+      try { P = f(A); } catch (e) { if (window.KITAPCIK_HATA) console.log(f.name + ': ' + e.stack); P = null; }
+      if (P) break;
+    }
+    return { A, P, siklar: (tip, P2) => { try { return siklar(A, tip, P2); } catch (e) { return null; } } };
+  }
+  window.KitapcikOku = { oku, analiz, desenli, piramit, pentomino, siklar, _: { renkAd, sekilTani, cerceveResmi, hucreKod, islemOku, ogeDagit, halka } };
+})();
+
+</script>
+<script>
+// toplu.js — Toplu denetim: bütün PDF'in sorularını okur, çözer, tek tabloda raporlar.
+// Her soru iki ayrı okuyucuyla okunur (program + bu bilgisayardaki Claude Code); okumalar karşılaştırılır,
+// cevabı her zaman programın kesin çözücüsü bulur.
+(function () {
+  'use strict';
+  const $ = (s, k) => (k || document).querySelector(s);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const IC = () => window.OkuyucuArayuz.ic;
+  const bekle = (ms) => new Promise((r) => setTimeout(r, ms || 15));
+  let satirlar = [], iptal = false, calisiyor = false, dosyaAdi = '';
+
+  const stil = document.createElement('style');
+  stil.textContent = `
+  #topluPencere { position:fixed; inset:0; background:rgba(20,24,31,.55); z-index:55; display:flex; align-items:flex-start; justify-content:center; padding:14px; overflow:auto; }
+  #topluPencere.gizle { display:none; }
+  #topluKutu { background:#fff; border-radius:12px; width:min(1250px,100%); padding:14px 18px; box-shadow:0 10px 40px rgba(0,0,0,.25); }
+  #topluKutu h3 { margin:0; font-size:18px; }
+  #topluUst { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:10px 0; }
+  #topluDurum { font-size:15px; margin:6px 0; min-height:22px; }
+  #topluOzet { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+  #topluOzet span { padding:6px 12px; border-radius:20px; font-weight:600; font-size:14px; background:#f1f3f6; }
+  #topluTablo { width:100%; border-collapse:collapse; font-size:14px; }
+  #topluTablo th, #topluTablo td { border-bottom:1px solid #e2e5ea; padding:7px 8px; text-align:left; vertical-align:top; }
+  #topluTablo th { background:#f5f6f8; position:sticky; top:0; }
+  #topluTablo td.s-tek { color:#14532d; font-weight:700; } #topluTablo td.s-cift { color:#9b1c1c; font-weight:700; } #topluTablo td.s-yok { color:#8a4b00; font-weight:700; }
+  #topluTablo tr.uyar td { background:#fff8e6; } #topluTablo tr.kotu td { background:#fdecec; }
+  #topluTablo img { width:120px; border:1px solid #d9dde3; border-radius:4px; display:block; }
+  #topluTablo small { color:#6b7280; display:block; }
+  .topluKay { max-height:62vh; overflow:auto; border:1px solid #e2e5ea; border-radius:8px; }
+  @media (max-width:800px) { #topluTablo img { width:80px; } #topluTablo { font-size:13px; } }
+  `;
+  document.head.appendChild(stil);
+
+  const pen = document.createElement('div');
+  pen.id = 'topluPencere'; pen.className = 'gizle';
+  pen.innerHTML = `<div id="topluKutu" role="dialog" aria-label="Toplu denetim">
+    <div style="display:flex;justify-content:space-between;align-items:center"><h3>Toplu denetim — bütün PDF</h3><button id="topluKapat" title="Kapat" style="font-size:20px;border:0;background:none;cursor:pointer">✕</button></div>
+    <div class="ipucu" id="topluBilgi"></div>
+    <div id="topluUst">
+      <label class="dosyaDug" for="topluDosya">📑 PDF ya da resimler seç</label><input type="file" id="topluDosya" accept="application/pdf,image/*" multiple hidden>
+      <label id="topluClaudeEt" class="gizle" style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="topluClaude"> Claude ile de oku <small style="color:#8a4b00">(soru resmi işlenmek için Anthropic'e gider)</small></label>
+      <button id="topluDur" class="gizle">■ Durdur</button>
+      <button id="topluPdf" class="gizle" style="background:#1f5fbf;color:#fff;border-color:#1f5fbf;font-weight:600">📄 Raporu PDF yap</button>
+      <button id="topluKaydet" class="gizle">Raporu kaydet (HTML)</button>
+      <button id="topluKopya" class="gizle">Raporu kopyala</button>
+    </div>
+    <div id="topluDurum"></div>
+    <div id="topluOzet"></div>
+    <div class="topluKay"><table id="topluTablo"><thead><tr><th>#</th><th>Soru</th><th>Tür</th><th>Sonuç</th><th>Cevap → şık</th><th>Seviye</th><th>Okuma</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>`;
+  document.body.appendChild(pen);
+  const durum = (t) => { $('#topluDurum').innerHTML = t; };
+  function claudeAcik() { return IC().yerelHazir() && $('#topluClaude').checked; }
+  $('#topluClaude').onchange = (e) => { try { localStorage.setItem('capraz_toplu_claude', e.target.checked ? '1' : '0'); } catch (er) { /* yok */ } ac(); };
+  function ac() {
+    const yerel = claudeAcik();
+    if (IC().yerelHazir()) { $('#topluClaudeEt').classList.remove('gizle'); if (!ac.ilk) { ac.ilk = true; let k = '0'; try { k = localStorage.getItem('capraz_toplu_claude') || '0'; } catch (e) { /* yok */ } $('#topluClaude').checked = k === '1'; return ac(); } }
+    $('#topluBilgi').innerHTML = yerel
+      ? 'Sorular <b>bu bilgisayardaki Claude Code</b> ile okunur (program okumayı denemez): her soru iki kez ayrı ayrı okunur, iki okuma tutmazsa üçüncü kez. Okumalar aynı anda yürür. Cevabı her zaman programın kesin çözücüsü bulur; sonuç uyuşmazsa (çözüm yok, çift çözüm, cevap şıklarda yok) Claude soruya bir kez daha bakar. Dosyalar hiçbir siteye yüklenmez; Claude\'a yalnız okunacak soru resmi gider.'
+      : '<b>Yapay zekâ yok — sorular bu bilgisayardan hiç çıkmaz.</b> Program kitapçık sorularını kendisi okur: tablolar, ipuçları (Numbers, Colours, Metaforms dahil), Sihirli Piramit, Pentomino parçaları ve A-B-C-D şıkları. Cevabı kesin çözücü bulur; tek / çift / çözümsüz sonucu ve doğru şık tabloya yazılır. Birden çok PDF birlikte seçilebilir.';
+    pen.classList.remove('gizle');
+  }
+  $('#topluKapat').onclick = () => pen.classList.add('gizle');
+  $('#topluDur').onclick = () => { iptal = true; durum('Durduruluyor… (süren soru bitince)'); };
+  $('#topluDosya').onchange = (e) => { const L = [...e.target.files]; e.target.value = ''; if (L.length) baslat(L); };
+
+  // ---------------------------------------------------------------- sayfalar
+  async function sayfalar(dosyalar, isle) {
+    for (const f of dosyalar) {
+      if (iptal) return;
+      if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
+        const lib = await IC().pdfYukle();
+        const pdf = await lib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+        for (let s = 1; s <= pdf.numPages && !iptal; s++) {
+          const p = await pdf.getPage(s), v0 = p.getViewport({ scale: 1 }), v = p.getViewport({ scale: 2400 / Math.max(v0.width, v0.height) });
+          const c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height);
+          const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+          await p.render({ canvasContext: x, viewport: v }).promise;
+          await isle(c, `${dosyalar.length > 1 ? f.name.replace(/\.pdf$/i, '') + ' · ' : ''}s.${s}`, s, pdf.numPages);
+        }
+      } else {
+        const url = URL.createObjectURL(f), im = new Image(); im.src = url;
+        try { await im.decode(); } catch (e) { continue; }
+        const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext('2d').drawImage(im, 0, 0); URL.revokeObjectURL(url);
+        await isle(c, f.name, 1, 1);
+      }
+    }
+  }
+  // sayfadaki soru çerçeveleri; her çerçevenin içindeki bulmaca ızgaraları
+  function sorular(I, kaynak) {
+    const alan = I.w * I.h, A = Okuyucu.adaylar(I).filter((a) => (a.x1 - a.x0) * (a.y1 - a.y0) > alan * 0.02);
+    // iç içe kutularda dıştakini al (soru çerçevesi)
+    const dis = A.filter((a) => !A.some((b) => b !== a && b.x0 <= a.x0 + 2 && b.y0 <= a.y0 + 2 && b.x1 >= a.x1 - 2 && b.y1 >= a.y1 - 2 && (b.x1 - b.x0) * (b.y1 - b.y0) > (a.x1 - a.x0) * (a.y1 - a.y0)));
+    return dis.sort((a, b) => (Math.abs(a.y0 - b.y0) > 40 ? a.y0 - b.y0 : a.x0 - b.x0)).map((a) => {
+      const buyuk = (a.x1 - a.x0) * (a.y1 - a.y0) > alan * 0.15;
+      if (!buyuk) return { cerceve: a, izgaralar: [{ kutu: a, I }] };
+      // büyük çerçeve: içini ayrı resim olarak tara
+      const ic = 0.015, w = a.x1 - a.x0, h = a.y1 - a.y0, x0 = Math.round(a.x0 + w * ic), y0 = Math.round(a.y0 + h * ic), W = Math.round(w * (1 - 2 * ic)), H = Math.round(h * (1 - 2 * ic));
+      const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').drawImage(kaynak, x0, y0, W, H, 0, 0, W, H);
+      const I2 = Okuyucu.resimden(c);
+      let B = Okuyucu.adaylar(I2).filter((b) => (b.x1 - b.x0) * (b.y1 - b.y0) > W * H * 0.02);
+      // çizgili ızgaralar önce; noktalı ızgara (Çit/ABC) çerçeveli kutunun içinde olabilir, o da denensin
+      B = B.filter((b) => b.tur === 'cizgi').concat(B.filter((b) => b.tur !== 'cizgi'));
+      return { cerceve: a, izgaralar: B.map((b) => ({ kutu: b, I: I2 })) };
+    });
+  }
+  // program okuması: çerçevedeki en iyi ızgara
+  function programOku(S, kaynak) {
+    // önce kitapçık okuyucu: desen ipuçlu türler (Numbers/Colours/Metaforms) + şıklar
+    let KO = null;
+    try { if (window.KitapcikOku && kaynak) KO = KitapcikOku.oku(kaynak, S.cerceve); } catch (e) { KO = null; }
+    if (KO && KO.P) {
+      const sk = KO.siklar(KO.P.tip, KO.P); if (sk) KO.P.secenek = sk;
+      return { tip: KO.P.tip, puan: 100, k: 1, r: { P: KO.P, supheli: [] } };
+    }
+    // kitapçık okuyucu piramit / pentomino / desen türlerini bulamadıysa bunlar ızgara okumasında da seçilmesin (ızgaralı sorular piramit sanılıyordu)
+    const haric = KO ? ['piramit', 'numbers', 'colours', 'metaforms'] : [];
+    // şıklar sayıysa cevabı desen/harf olan türler olamaz (çözümsüz basılmış soru başka tür sanılmasın)
+    // (patika çizgileri 1, 7 gibi okunabildiğinden: şık başına en çok 3 parça olmalı)
+    if (KO) { const sk = KO.siklar('sudoku'), pk = KO.siklar('patika'), sy = KO.siklar('?sayi'); if (sk && sk.filter((x) => /^\d+$/.test(x)).length >= 3 && (sy || []).filter(Boolean).length >= 3 && !(pk || []).some((x) => x.length > 3)) haric.push('karalama', 'amiral', 'patika', 'abc', 'pentomino'); }
+    // Kare Karalama şıkları D/B, Amiral şıkları G/B harfleriyle yazılır
+    if (KO) { const hb = (KO.siklar('?bdg') || []).filter((x) => x.length >= 3); if (hb.length >= 3) { if (hb.every((x) => /^[BG]+$/.test(x)) && hb.some((x) => x.includes('G'))) haric.push('karalama'); if (hb.every((x) => /^[BD]+$/.test(x)) && hb.some((x) => x.includes('D'))) haric.push('amiral'); } }
+    const en = izgaraOku(S, haric);
+    if (en && KO) { const sk = KO.siklar(en.r.P.tip, en.r.P); if (sk && sk.some(Boolean)) en.r.P.secenek = sk; }
+    return en;
+  }
+  function izgaraOku(S, haric) {
+    let en = null;
+    const tah = (g, pay) => { let L = []; try { L = IC().tahmin(g.I, g.kutu, pay, haric); } catch (e) { L = []; } return L.filter((x) => !(haric || []).includes(x.tip)); };
+    let tekTur = null; // okunabilen tek tür bu ise çözümsüz okuma da kabul (basım hatalı soru)
+    for (const g of S.izgaralar.slice(0, 4)) {
+      const L = tah(g);
+      if (L[0] && (!en || L[0].puan > en.puan)) en = L[0];
+      if (L[0] && L[0].k === 0 && !L[0].r.supheli.length && (L.length === 1 || L[0].puan >= L[1].puan + 5)) tekTur = tekTur || L[0];
+    }
+    if (!(en && en.k === 1)) {
+      // ipucu şeritleri tablodan geniş olabilir (ör. Kare Karalama): çevreden bol pay bırakıp yeniden dene
+      for (const g of S.izgaralar.slice(0, 2)) {
+        const L = tah(g, 0.6);
+        if (L[0] && (!en || L[0].puan > en.puan)) en = L[0];
+      }
+    }
+    return en && (en.k === 1 || en.puan >= 30) ? en : tekTur;
+  }
+  // Claude okuması: sayfa (soru kırmızı kutuda) + sorunun yakın görüntüsü
+  async function claudeOku(kaynak, I, S, taslak, ek) {
+    const a = S.cerceve, w = a.x1 - a.x0, h = a.y1 - a.y0, m = 0.03;
+    const x0 = Math.max(0, a.x0 - w * m), y0 = Math.max(0, a.y0 - h * m), x1 = Math.min(I.w, a.x1 + w * m), y1 = Math.min(I.h, a.y1 + h * m);
+    const istem = IC().claudeIstem() + `\n\n---\nImage 1.jpg is the whole page; the target question is inside the red rectangle. Image 2.jpg is a close-up of that question (it includes the question sentence and the answer choices).\nIf the red rectangle does not contain a logic puzzle (only text, a title or a rule example), answer {"tip":"yok"}.\n${taslak ? `A local OCR program produced this draft (it may contain errors; verify every clue against the image): ${JSON.stringify(taslak)}\n` : ''}${ek ? ek + '\n' : ''}Transcribe the puzzle in the red rectangle.`;
+    const t = await IC().yerelIste(istem, [IC().jpeg(kaynak, 0, 0, I.w, I.h, 1568, a), IC().jpeg(kaynak, x0, y0, x1 - x0, y1 - y0, 1568)]);
+    const i = t.indexOf('{'), j = t.lastIndexOf('}');
+    if (i < 0 || j < i) throw new Error('Claude\'un cevabı anlaşılamadı.');
+    const P = JSON.parse(t.slice(i, j + 1));
+    if (P.tip === 'yok') return null;
+    if (!Motor.TURLER[P.tip]) throw new Error('Claude türü tanıyamadı (' + P.tip + ').');
+    return P;
+  }
+  // kesin çözüm + cevap + şık + seviye
+  function coz(P) {
+    let Mo;
+    try { Mo = Motor.modelKur(P); } catch (e) { return { hata: e.message }; }
+    const r = Motor.tumCozumler(Mo, { sinir: 12, sure: 60000 }); // çift çözüm kaçmasın: bol süre; süre dolarsa asla 'tek' denmez
+    const sec = (P.secenek || []).map((x) => String(x || '').trim());
+    const cev = r.cozumler.map((z) => { try { return Motor.cevap(P, Mo, z); } catch (e) { return null; } });
+    const sik = cev.map((c) => (c && sec.some(Boolean) ? Motor.secenekEsle(sec, c).map((b, i) => (b ? 'ABCDE'[i] : null)).filter(Boolean) : null));
+    let sv = null;
+    if (r.cozumler.length === 1 && !r.zamanAsimi) { try { sv = Motor.seviye(Motor.adimAdim(Mo), P.tip); } catch (e) { sv = null; } }
+    let cizim = [];
+    try { cizim = r.cozumler.slice(0, 2).map((z) => window.CozucuArayuz.cozumSvg(P, Mo, z, 26)); } catch (e) { cizim = []; }
+    return { say: r.cozumler.length, tamam: r.tamam, zaman: r.zamanAsimi, cev, sik, sv, sec, cizim };
+  }
+  // ---- Claude açıkken: program okumaz; her soru Claude'a iki kez ayrı ayrı okutulur, gerekirse üçüncü kez
+  const iyi = (rs) => !rs.hata && rs.say === 1 && !rs.zaman && (!(rs.sec || []).some(Boolean) || (rs.sik[0] && rs.sik[0].length === 1));
+  function hazirla(P) {
+    const emin = Array.isArray(P.emin_degil) ? P.emin_degil : [];
+    delete P.emin_degil;
+    return { P, emin, rs: coz(P) };
+  }
+  const ayni = (a, b) => a.P.tip === b.P.tip && !IC().farklar(a.P, b.P).length;
+  const farkYaz = (a, b) => { if (a.P.tip !== b.P.tip) return `tür: ${Motor.TURLER[a.P.tip].ad} / ${Motor.TURLER[b.P.tip].ad}`; const F = IC().farklar(a.P, b.P); return F.slice(0, 4).map((f) => `${f.ad} ("${f.x}" / "${f.y}")`).join('; ') + (F.length > 4 ? '…' : ''); };
+  function sorun(o) {
+    const rs = o.rs;
+    if (rs.hata) return `the exact solver rejected it: ${rs.hata}`;
+    if (rs.zaman && rs.say < 2) return 'the exact solver could not finish';
+    if (rs.say === 0) return 'with it the puzzle has NO solution';
+    if (rs.say > 1) return `with it the puzzle has ${rs.tamam ? rs.say : 'more than ' + (rs.say - 1)} solutions`;
+    if (rs.sik[0] && rs.sik[0].length !== 1) return `the unique solution gives the answer "${cevMetin(rs.cev[0])}", which matches ${rs.sik[0].length ? 'several' : 'none'} of the answer choices`;
+    if (o.emin.length) return 'you marked some clues as uncertain';
+    return '';
+  }
+  let sinirDoldu = '';
+  const sinirMi = (m) => /hit your .*limit|usage limit|rate limit|limit · resets|kullanım sınırı/i.test(m || '');
+  async function claudeDenetle(ad, kaynak, I, S) {
+    if (sinirDoldu) return { ad, kaynak, S, I, hata: 'Okunmadı: Claude kullanım sınırı doldu (' + sinirDoldu + ')' };
+    const R = await Promise.allSettled([claudeOku(kaynak, I, S), claudeOku(kaynak, I, S)]);
+    const hata = R.filter((x) => x.status === 'rejected').map((x) => (x.reason && x.reason.message) || String(x.reason));
+    let V = R.filter((x) => x.status === 'fulfilled').map((x) => x.value);
+    if (V.length && V.every((x) => x === null)) return null; // Claude: bu çerçevede bulmaca yok
+    V = V.filter(Boolean);
+    if (hata.some(sinirMi)) { sinirDoldu = hata.find(sinirMi).replace(/^.*?(resets?)/i, '$1').slice(0, 80); iptal = true; }
+    if (!V.length) return { ad, kaynak, S, I, hata: 'Okunamadı: ' + hata[0] };
+    const O = V.map(hazirla), sat = (o, okuma, guvenli) => ({ ad, kaynak, S, I, P: o.P, rs: o.rs, okuma, guvenli });
+    if (O.length === 2 && ayni(O[0], O[1])) {
+      const s = O[0];
+      if (iyi(s.rs) && !s.emin.length) return sat(s, '✔ Claude soruyu iki kez ayrı ayrı okudu: iki okuma aynı', true);
+      if (iptal) return sat(s, '⚠ İki okuma aynı ama sonuç sorunlu (durduruldu)', false);
+      // iki okuma aynı ama sonuç sorunlu: sorunu söyleyip bir kez daha baktır
+      let Y = null;
+      try { const p = await claudeOku(kaynak, I, S, null, `Two independent transcriptions of this puzzle agreed on: ${JSON.stringify(s.P)}\nBut ${sorun(s)}. This may be a real flaw of the printed puzzle, or a transcription mistake. Check every clue, every square and every colour against the image again, one by one, and output the complete JSON exactly as printed. Never change something the image really shows just to make the puzzle solvable.`); Y = p ? hazirla(p) : null; } catch (e) { Y = null; }
+      if (!Y || ayni(Y, s)) return iyi(s.rs) ? sat(s, `✔ Claude emin olamadığı yerlere yeniden baktı: ${Y ? 'üç' : 'iki'} okuma da aynı`, !!Y) : sat(s, `✔ Claude soruyu ${Y ? 'üç' : 'iki'} kez okudu, hep aynı okudu: sorun basılı soruda olabilir (aşağıdaki sonuca bakın)`, true);
+      if (iyi(Y.rs)) return sat(Y, `⚠ Claude yeniden bakınca okumasını düzeltti: ${farkYaz(s, Y)} — resimden kontrol edin`, false);
+      return sat(s, `⚠ Claude'un okumaları değişti (${farkYaz(s, Y)}); resimden kontrol edin`, false);
+    }
+    // tek okuma geldi ya da iki okuma farklı: üçüncü, bağımsız okuma hakem olur
+    let U = null;
+    if (!iptal) { try { const p = await claudeOku(kaynak, I, S); U = p ? hazirla(p) : null; } catch (e) { U = null; } }
+    const es = U && O.find((o) => ayni(o, U));
+    if (es) return sat(es, O.length === 2 ? `✔ Claude üç kez okudu, 2 okuma aynı (öbürü farklıydı: ${farkYaz(O.find((o) => o !== es), es)})` : '✔ Claude iki kez ayrı ayrı okudu: iki okuma aynı', iyi(es.rs) && !es.emin.length);
+    const T = U ? O.concat(U) : O, en = T.find((o) => iyi(o.rs)) || T[0];
+    return sat(en, T.length > 1 ? `⚠ Claude'un okumaları birbirini tutmadı (${farkYaz(T[0], T[1])}) — resimden kontrol edin` : `⚠ Claude yalnız bir kez okuyabildi${hata.length ? ' (' + hata[0] + ')' : ''} — resimden kontrol edin`, false);
+  }
+
+  const cevMetin = (c) => { if (!c) return '?'; const m = c.metin != null ? String(c.metin) : c.harf != null ? String(c.harf) : String(c.sayi); return /[★·]/.test(m) && c.sayi != null ? `${c.sayi} yıldız` : m; };
+
+  // ---------------------------------------------------------------- akış
+  async function baslat(dosyalar) {
+    if (calisiyor) return;
+    calisiyor = true; iptal = false; sinirDoldu = ''; satirlar = []; dosyaAdi = dosyalar.map((f) => f.name).join(', ');
+    $('#topluTablo tbody').innerHTML = ''; $('#topluOzet').innerHTML = '';
+    $('#topluDur').classList.remove('gizle'); $('#topluKaydet').classList.add('gizle'); $('#topluPdf').classList.add('gizle'); $('#topluKopya').classList.add('gizle');
+    const claudeVar = claudeAcik(), t0 = Date.now(); okuyanAd = claudeVar ? 'Claude (her soru en az iki kez ayrı ayrı okundu) · cevap: kesin çözücü' : 'Program kendi okuyucusuyla (yapay zekâ yok, sorular bilgisayardan çıkmadı) · cevap: kesin çözücü';
+    const sn = () => Math.round((Date.now() - t0) / 1000);
+    if (claudeVar) {
+      // program okumayı denemez; bütün sorular hemen Claude'a gönderilir (aynı anda birkaç okuma), sonuçlar sırayla yazılır
+      try {
+        const isler = [];
+        await sayfalar(dosyalar, async (kaynak, sayfaAd, s, top) => {
+          durum(`${esc(sayfaAd)} hazırlanıyor… (${s}/${top})`); await bekle();
+          const I = Okuyucu.resimden(kaynak);
+          sorular(I, kaynak).forEach((S, k) => { const ad = `${sayfaAd} · ${k + 1}`; const p = claudeDenetle(ad, kaynak, I, S).catch((e) => ({ ad, kaynak, S, I, hata: 'Okunamadı: ' + (e.message || e) })); isler.push({ ad, p }); });
+        });
+        for (let i = 0; i < isler.length && !(iptal && !sinirDoldu); i++) {
+          durum(`Claude okuyor… ${i}/${isler.length} çerçeve bitti, ${sn()} sn <small>(şimdi: ${esc(isler[i].ad)})</small>`);
+          const o = await isler[i].p;
+          if (o && !(o.hata && (sinirMi(o.hata) || /sınırı doldu/.test(o.hata)))) satirEkle(o);
+          await bekle();
+        }
+        durum(sinirDoldu ? `<span style="color:#c62f2f"><b>Claude kullanım sınırı doldu</b> (${esc(sinirDoldu)}). ${satirlar.length} soru okundu; kalanlar için sınır açılınca yeniden tarayın ya da Claude kutusunu kapatıp programla tarayın.</span>` : `${iptal ? 'Durduruldu' : 'Bitti'}: ${satirlar.length} soru, ${sn()} saniye.`);
+      } catch (e) { durum(`<span style="color:#c62f2f">Hata: ${esc(e.message || e)}</span>`); }
+      calisiyor = false; $('#topluDur').classList.add('gizle');
+      if (satirlar.length) { $('#topluPdf').classList.remove('gizle'); $('#topluKaydet').classList.remove('gizle'); $('#topluKopya').classList.remove('gizle'); }
+      return;
+    }
+    try {
+      await sayfalar(dosyalar, async (kaynak, sayfaAd, s, top) => {
+        durum(`${esc(sayfaAd)} taranıyor… (${s}/${top})`); await bekle();
+        const I = Okuyucu.resimden(kaynak);
+        const L = sorular(I, kaynak);
+        for (let k = 0; k < L.length && !iptal; k++) {
+          const S = L[k], ad = `${sayfaAd} · ${k + 1}`;
+          durum(`${esc(ad)}: program okuyor…`); await bekle();
+          const prog = programOku(S, kaynak);
+          let cl = null, clHata = '', clYok = false;
+          if (claudeVar) {
+            durum(`${esc(ad)}: Claude okuyor… (${satirlar.length} soru bitti, ${Math.round((Date.now() - t0) / 1000)} sn)`);
+            try { cl = await claudeOku(kaynak, I, S, prog ? prog.r.P : null); clYok = !cl; } catch (e) { clHata = e.message || String(e); }
+            if (!cl && !clHata && !prog) continue; // Claude: burada bulmaca yok
+          }
+          if (!prog && !cl) {
+            // hiçbir soru sessizce atlanmasın: okunamayan soru çerçevesi de raporda görünür
+            const soruCercevesi = (S.cerceve.x1 - S.cerceve.x0) * (S.cerceve.y1 - S.cerceve.y0) > I.w * I.h * 0.15;
+            if (clHata || (!claudeVar && soruCercevesi)) satirEkle({ ad, kaynak, S, I, hata: clHata ? 'Okunamadı: ' + clHata : 'Program bu soruyu okuyamadı — resimden elle kontrol edin' + (IC().yerelHazir() ? ' ya da Claude ile okutun' : '') + '.' });
+            continue;
+          }
+          durum(`${esc(ad)}: çözülüyor…`); await bekle();
+          satirEkle(degerlendir(ad, kaynak, I, S, prog, cl, clHata, clYok));
+          await bekle();
+        }
+      });
+      durum(`${iptal ? 'Durduruldu' : 'Bitti'}: ${satirlar.length} soru, ${Math.round((Date.now() - t0) / 1000)} saniye.`);
+    } catch (e) { durum(`<span style="color:#c62f2f">Hata: ${esc(e.message || e)}</span>`); }
+    calisiyor = false; $('#topluDur').classList.add('gizle');
+    if (satirlar.length) { $('#topluPdf').classList.remove('gizle'); $('#topluKaydet').classList.remove('gizle'); $('#topluKopya').classList.remove('gizle'); }
+  }
+  function degerlendir(ad, kaynak, I, S, prog, cl, clHata, clYok) {
+    const pP = prog ? JSON.parse(JSON.stringify(prog.r.P)) : null;
+    if (pP && cl) { pP.secenek = cl.secenek; pP.sorulan = cl.sorulan; }
+    const emin = cl && Array.isArray(cl.emin_degil) ? cl.emin_degil : [];
+    if (cl) delete cl.emin_degil;
+    const ana = cl || pP, rs = coz(ana);
+    let okuma, fark = [], ikinci = null;
+    if (cl && pP) {
+      if (cl.tip !== pP.tip) { okuma = `⚠ Tür farklı okundu: Claude ${Motor.TURLER[cl.tip].ad}, program ${Motor.TURLER[pP.tip].ad}`; ikinci = coz(pP); }
+      else {
+        fark = IC().farklar(pP, cl);
+        if (!fark.length) okuma = '✔ Program ve Claude aynı okudu';
+        else { ikinci = coz(pP); okuma = `⚠ ${fark.length} yerde farklı okundu: ${fark.slice(0, 5).map((f) => `${f.ad} (program "${f.x}", Claude "${f.y}")`).join('; ')}${fark.length > 5 ? '…' : ''}`; }
+      }
+    } else if (cl) okuma = `Yalnız Claude okudu${prog === null ? ' (program bu türü okuyamadı)' : ''}`;
+    else okuma = clYok ? '⚠ Claude burada soru olmadığını söyledi (kural örneği ya da çözülmüş örnek olabilir); yalnız program okudu — resme bakın' : `Yalnız program okudu${clHata ? ` (Claude: ${clHata})` : ''}`;
+    if (emin.length) okuma += ` · Claude emin değil: ${emin.slice(0, 4).map((e) => (e.r >= 0 ? 'ABCDEFGHIJ'[e.c] + (e.r + 1) : '') + ' ' + (e.not || '')).join('; ')}`;
+    if (ikinci && !ikinci.hata && ikinci.say !== rs.say) okuma += ` · Programın okumasıyla sonuç: ${ikinci.say === 1 ? 'tek çözüm' : ikinci.say ? ikinci.say + ' çözüm' : 'çözüm yok'}`;
+    // güvenli: iki okuma aynı; Claude kapalıysa programın emin olmadığı yer yoksa
+    const progEmin = prog && !(prog.r.supheli || []).length && prog.k === 1;
+    if (!cl && !clYok && prog && !(prog.r.supheli || []).length) okuma = 'Program okudu (emin olunamayan yer yok)';
+    if (!cl && prog && (prog.r.supheli || []).length) okuma = `⚠ Program şu yerlerden emin değil: ${prog.r.supheli.slice(0, 5).map((s) => (s.r >= 0 ? 'ABCDEFGHIJ'[s.c] + (s.r + 1) + ' ' : '') + '"' + s.t + '"').join(', ')}`;
+    return { ad, kaynak, S, I, P: ana, rs, okuma, guvenli: !!(cl && pP && !fark.length && cl.tip === pP.tip) || (!cl && !clYok && !clHata && progEmin) };
+  }
+
+  // ---------------------------------------------------------------- tablo
+  function kirpUrl(kaynak, a, gen) {
+    const w = a.x1 - a.x0, h = a.y1 - a.y0, k = gen / w, c = document.createElement('canvas');
+    c.width = Math.round(w * k); c.height = Math.round(h * k);
+    c.getContext('2d').drawImage(kaynak, a.x0, a.y0, w, h, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.8);
+  }
+  function gorunum(o) {
+    const rs = o.rs || {};
+    let sonuc, sinif, cevap = '', sv = '';
+    if (o.hata || rs.hata) { sonuc = 'OKUNAMADI'; sinif = 's-yok'; cevap = esc(o.hata || rs.hata); }
+    else if (rs.say === 0) { sonuc = 'ÇÖZÜM YOK'; sinif = 's-yok'; }
+    else if (rs.say === 1 && !rs.zaman) { sonuc = 'TEK ÇÖZÜM'; sinif = 's-tek'; }
+    else { sonuc = rs.zaman && rs.say < 2 ? 'SÜRE DOLDU' : `ÇİFT ÇÖZÜM (${rs.tamam ? rs.say : rs.say + '+'})`; sinif = 's-cift'; }
+    if (!o.hata && !rs.hata && rs.say) {
+      const C = [...new Set(rs.cev.map((c, i) => cevMetin(c) + (rs.sik[i] ? ` → ${rs.sik[i].length ? rs.sik[i].join(',') : 'şıklarda YOK'}` : '')))];
+      cevap = C.map(esc).join('<br>');
+      if (rs.say > 1) cevap += `<small>${C.length === 1 ? 'cevap bütün çözümlerde aynı (bulmaca yine kusurlu)' : 'farklı çözümler farklı cevap veriyor: ÇİFT CEVAP'}</small>`;
+      if (rs.sec && !rs.sec.some(Boolean)) cevap += '<small>şıklar okunmadı</small>';
+    }
+    if (rs.sv) sv = `<b>${rs.sv.seviye}. seviye</b><small>${esc(rs.sv.ad)}</small>`;
+    const sikSorun = rs.sik && rs.say === 1 && rs.sik[0] && rs.sik[0].length !== 1;
+    const kotu = sinif !== 's-tek' || sikSorun, uyar = !o.guvenli;
+    const sikNot = sikSorun ? '⚠ doğru cevap şıklarda ' + (rs.sik[0].length ? 'birden çok kez var' : 'YOK') : '';
+    return { sonuc, sinif, cevap, sv, kotu, uyar, sikNot, tur: o.P ? Motor.TURLER[o.P.tip].ad : '-' };
+  }
+  function satirEkle(o) {
+    o.no = satirlar.length + 1; o.resim = kirpUrl(o.kaynak, o.S.cerceve, 520);
+    delete o.kaynak; delete o.I; // belleği boşalt
+    satirlar.push(o);
+    const { sonuc, sinif, cevap, sv, kotu, uyar, sikNot, tur } = o.g = gorunum(o);
+    const tr = document.createElement('tr'); if (kotu) tr.className = 'kotu'; else if (uyar) tr.className = 'uyar';
+    tr.innerHTML = `<td>${o.no}</td><td><img src="${o.resim}" alt=""><small>${esc(o.ad)}</small></td><td>${esc(tur)}</td><td class="${sinif}">${sonuc}</td><td>${cevap}${sikNot ? '<small style="color:#9b1c1c">' + sikNot + '</small>' : ''}</td><td>${sv}</td><td style="max-width:300px">${esc(o.okuma || '')}</td><td>${o.P ? '<button data-ac="' + (o.no - 1) + '">Aç</button>' : ''}</td>`;
+    $('#topluTablo tbody').appendChild(tr);
+    const b = tr.querySelector('[data-ac]');
+    if (b) b.onclick = () => soruAc(satirlar[+b.dataset.ac]);
+    ozet();
+  }
+  function sayilar() {
+    const s = { tek: 0, cift: 0, yok: 0, fark: 0 };
+    for (const o of satirlar) { const r = o.rs || {}; if (o.hata || r.hata || r.say === 0) s.yok++; else if (r.say === 1 && !r.zaman) s.tek++; else s.cift++; if (!o.guvenli) s.fark++; }
+    return s;
+  }
+  function ozet() {
+    const s = sayilar();
+    $('#topluOzet').innerHTML = `<span>${satirlar.length} soru</span><span style="color:#14532d">✔ ${s.tek} tek çözüm</span><span style="color:#9b1c1c">✘ ${s.cift} çift çözüm</span><span style="color:#8a4b00">${s.yok} çözümsüz / okunamadı</span><span style="color:#8a5300">⚠ ${s.fark} okuması kontrol edilmeli</span>`;
+  }
+  function soruAc(o) {
+    pen.classList.add('gizle');
+    $('#tur').value = o.P.tip;
+    window.CozucuArayuz.yukle(JSON.parse(JSON.stringify(o.P)), true);
+    window.CozucuArayuz.okumaGoster({ resim: o.resim, supheli: [], html: `<b>Toplu denetimden: ${esc(o.ad)}</b><br>${esc(o.okuma || '')}<br>Tabloyu resimle karşılaştırın; yanlış okunan yeri düzeltip yeniden <b>Çöz</b>'e basın. <button id="topluDon">← Toplu rapora dön</button>` });
+    $('#topluDon').onclick = () => pen.classList.remove('gizle');
+    window.CozucuArayuz.coz();
+  }
+  function raporMetni() {
+    return satirlar.map((o) => { const r = o.rs || {}; return [o.no, o.ad, o.P ? Motor.TURLER[o.P.tip].ad : '-', o.hata || r.hata ? 'okunamadı' : r.say === 1 ? 'tek' : r.say ? 'çift (' + r.say + ')' : 'çözüm yok', r.cev ? [...new Set(r.cev.map((c, i) => cevMetin(c) + (r.sik[i] ? ' → ' + (r.sik[i].join(',') || 'şıklarda yok') : '')))].join(' | ') : '', r.sv ? r.sv.seviye + '. seviye' : '', o.okuma || ''].join('\t'); }).join('\n');
+  }
+  $('#topluKopya').onclick = async () => { try { await navigator.clipboard.writeText('No\tSoru\tTür\tSonuç\tCevap\tSeviye\tOkuma\n' + raporMetni()); durum('Rapor panoya kopyalandı (Excel\'e yapıştırılabilir).'); } catch (e) { durum('Kopyalanamadı.'); } };
+  // ---------------------------------------------------------------- PDF raporu (A4)
+  let okuyanAd = 'Program';
+  function raporHtml() {
+    const s = sayilar(), tarih = new Date().toLocaleString('tr-TR', { dateStyle: 'long', timeStyle: 'short' });
+    const olcekle = (svg) => { const m = String(svg || '').match(/<svg[^>]*?width="([\d.]+)"[^>]*?height="([\d.]+)"/); return m && !/viewBox/.test(svg.slice(0, 400)) ? svg.replace('<svg', `<svg viewBox="0 0 ${m[1]} ${m[2]}"`) : svg; };
+    const kisaNot = (o) => (o.g.uyar || o.g.kotu ? esc(o.okuma || '') : '');
+    const liste = satirlar.map((o) => `<tr class="${o.g.kotu ? 'kotu' : o.g.uyar ? 'uyar' : ''}"><td class="no">${o.no}</td><td>${esc(o.ad)}</td><td>${esc(o.g.tur)}</td><td class="${o.g.sinif}">${o.g.sonuc}</td><td>${o.g.cevap.replace(/<small>.*?<\/small>/g, '')}${o.g.sikNot ? ' <b class="kirmizi">⚠</b>' : ''}</td><td>${o.rs && o.rs.sv ? o.rs.sv.seviye + '. seviye' : ''}</td><td class="isaret">${o.g.kotu ? '✘' : o.g.uyar ? '⚠' : '✔'}</td></tr>`).join('');
+    const kart = (o) => {
+      const rs = o.rs || {}, cz = (rs.cizim || []).map(olcekle);
+      return `<div class="kart ${o.g.kotu ? 'kotu' : o.g.uyar ? 'uyar' : ''}">
+        <div class="kb"><b>${o.no}.</b> ${esc(o.ad)} · ${esc(o.g.tur)} <span class="${o.g.sinif}">${o.g.sonuc}</span></div>
+        <div class="ki"><div class="soru"><img src="${o.resim}" alt=""></div><div class="cozum">${cz.length ? cz.map((x, i) => `<div><small>${cz.length > 1 ? 'Çözüm ' + (i + 1) : 'Çözüm'}</small>${x}</div>`).join('') : '<div class="yok">çözüm yok</div>'}</div>
+        <div class="kd"><div><span class="et">Cevap</span> ${o.g.cevap || '-'}${o.g.sikNot ? `<small class="kirmizi">${o.g.sikNot}</small>` : ''}</div>${rs.sv ? `<div><span class="et">Seviye</span> ${rs.sv.seviye}. seviye · ${esc(rs.sv.ad)}</div>` : ''}${kisaNot(o) ? `<div class="not">${kisaNot(o)}</div>` : ''}</div></div>
+      </div>`;
+    };
+    return `<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><title>Çapraz Okuma Raporu</title><style>
+@page { size: A4; margin: 11mm 10mm 12mm; }
+* { box-sizing: border-box; }
+body { font-family: "Segoe UI", Arial, sans-serif; color: #1d232b; font-size: 9.5pt; margin: 0; }
+h1 { font-size: 19pt; margin: 0 0 1mm; } h2 { font-size: 12.5pt; margin: 6mm 0 2mm; border-bottom: 2px solid #24303f; padding-bottom: 1mm; }
+.ust { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #24303f; padding-bottom: 2.5mm; }
+.bilgi { color: #4b5563; font-size: 9pt; line-height: 1.5; }
+.ozet { display: flex; gap: 2.5mm; margin: 3.5mm 0; }
+.oz { flex: 1; border: 1px solid #d9dde3; border-radius: 2.5mm; padding: 2.5mm; text-align: center; }
+.oz b { display: block; font-size: 17pt; } .oz span { font-size: 8.5pt; color: #4b5563; }
+.oz.tek b { color: #14532d; } .oz.cift b { color: #9b1c1c; } .oz.yok b { color: #8a4b00; } .oz.fark b { color: #8a5300; }
+table { width: 100%; border-collapse: collapse; } thead { display: table-header-group; }
+th { background: #24303f; color: #fff; font-size: 8.5pt; text-align: left; padding: 1.4mm 2mm; }
+td { border-bottom: 1px solid #e2e5ea; padding: 1.2mm 2mm; font-size: 8.5pt; vertical-align: top; }
+tr { break-inside: avoid; } tr.kotu td { background: #fdecec; } tr.uyar td { background: #fff8e6; }
+td.no { font-weight: 700; width: 8mm; } td.isaret { width: 7mm; text-align: center; font-weight: 700; }
+.s-tek { color: #14532d; font-weight: 700; } .s-cift { color: #9b1c1c; font-weight: 700; } .s-yok { color: #8a4b00; font-weight: 700; }
+small { display: block; color: #6b7280; font-size: 7.5pt; } .kirmizi { color: #9b1c1c !important; font-weight: 600; }
+.kartlar { display: block; }
+.kart { border: 1px solid #d9dde3; border-radius: 2.5mm; padding: 2.5mm 3mm; margin-bottom: 3.5mm; break-inside: avoid; page-break-inside: avoid; height: 82mm; overflow: hidden; }
+.kart.kotu { border: 2px solid #e07070; background: #fffafa; } .kart.uyar { border: 2px solid #e0b450; }
+.kb { font-size: 9.5pt; border-bottom: 1px solid #e2e5ea; padding-bottom: 1.5mm; margin-bottom: 2mm; }
+.kb span { float: right; font-size: 9pt; }
+.ki { display: flex; gap: 4mm; align-items: flex-start; height: 70mm; }
+.soru { flex: 0 0 92mm; height: 70mm; display: flex; align-items: center; justify-content: center; }
+.soru img { max-width: 92mm; max-height: 70mm; border: 1px solid #e2e5ea; border-radius: 1.5mm; display: block; }
+.cozum { flex: 0 0 52mm; display: flex; flex-direction: column; gap: 2mm; align-items: center; justify-content: center; height: 70mm; }
+.cozum > div { width: 100%; text-align: center; } .cozum svg { width: 100%; height: auto; max-height: 50mm; }
+.cozum:has(> div + div) svg { max-height: 30mm; }
+.cozum .yok { color: #8a4b00; font-weight: 600; }
+.kd { flex: 1; font-size: 9pt; line-height: 1.5; border-left: 1px solid #e2e5ea; padding-left: 3mm; height: 70mm; overflow: hidden; }
+.kd > div { margin-bottom: 2mm; }
+.et { display: block; color: #6b7280; font-size: 7.5pt; text-transform: uppercase; letter-spacing: .03em; }
+.not { font-size: 7.5pt; color: #8a5300; }
+.acik { font-size: 8pt; color: #4b5563; line-height: 1.5; margin-top: 3mm; }
+.sayfa { page-break-before: always; }
+</style></head><body>
+<div class="ust"><div><h1>Çapraz Okuma Raporu</h1><div class="bilgi">${esc(dosyaAdi)}</div></div><div class="bilgi" style="text-align:right">${esc(tarih)}<br>Okuyan: ${esc(okuyanAd)}<br>Çözüm: kesin çözücü (bütün ihtimaller denendi)</div></div>
+<div class="ozet"><div class="oz"><b>${satirlar.length}</b><span>soru</span></div><div class="oz tek"><b>${s.tek}</b><span>tek çözüm</span></div><div class="oz cift"><b>${s.cift}</b><span>çift çözüm</span></div><div class="oz yok"><b>${s.yok}</b><span>çözümsüz / okunamadı</span></div><div class="oz fark"><b>${s.fark}</b><span>okuması kontrol edilmeli</span></div></div>
+<h2>Kısa liste</h2>
+<table><thead><tr><th>#</th><th>Soru</th><th>Tür</th><th>Sonuç</th><th>Cevap → şık</th><th>Seviye</th><th></th></tr></thead><tbody>${liste}</tbody></table>
+<div class="acik">✔ sorunsuz · ⚠ okuması kontrol edilmeli · ✘ çift çözüm, çözümsüz, okunamadı ya da doğru cevap şıklarda sorunlu. Sonuçlar bütün ihtimallerin denenmesiyle bulunur; süre dolarsa soru "tek" sayılmaz. Seviye (1-5) çözüm için gereken tekniğe ve iş yüküne göre ölçülür.</div>
+<h2 class="sayfa">Sorular ve çözümleri</h2>
+<div class="kartlar">${satirlar.map(kart).join('')}</div>
+</bo` + `dy></html>`;
+  }
+  $('#topluPdf').onclick = async () => {
+    const z = new Date(), iki = (x) => String(x).padStart(2, '0');
+    const ad = `capraz_rapor_${z.getFullYear()}-${iki(z.getMonth() + 1)}-${iki(z.getDate())}_${iki(z.getHours())}-${iki(z.getMinutes())}`;
+    const html = raporHtml();
+    if (window.YEREL_CLAUDE) {
+      durum('PDF hazırlanıyor…');
+      try {
+        const r = await fetch('/pdf', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ html, ad }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).hata || 'PDF yapılamadı.');
+        const yer = decodeURIComponent(r.headers.get('x-dosya') || '');
+        const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = ad + '.pdf'; a.click();
+        durum(`PDF hazır ve kaydedildi: <b>${esc(yer)}</b>`);
+        return;
+      } catch (e) { durum(`<span style="color:#c62f2f">${esc(e.message)}</span> Yazdır penceresiyle deneniyor…`); }
+    }
+    // yerel sunucu yoksa: yazdır penceresi ("PDF olarak kaydet" seçin)
+    const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;width:0;height:0;border:0';
+    document.body.appendChild(f); f.contentDocument.open(); f.contentDocument.write(html); f.contentDocument.close();
+    setTimeout(() => { try { f.contentWindow.print(); } catch (e) { /* yok */ } setTimeout(() => f.remove(), 60000); }, 600);
+    durum('Yazdır penceresinde hedef olarak <b>PDF olarak kaydet</b>i seçin.');
+  };
+  $('#topluKaydet').onclick = () => {
+    const h = `<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><title>Çapraz okuma raporu</title><style>body{font-family:Segoe UI,sans-serif;margin:20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px;vertical-align:top;font-size:13px}img{width:160px}tr.kotu td{background:#fdecec}tr.uyar td{background:#fff8e6}</style></head><body><h2>Çapraz okuma raporu</h2><p>${esc(dosyaAdi)} — ${new Date().toLocaleString('tr-TR')}</p><p>${$('#topluOzet').innerText}</p>${$('#topluTablo').outerHTML.replace(/<button[^>]*>Aç<\/button>/g, '')}</bo` + `dy></html>`;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([h], { type: 'text/html' }));
+    a.download = `capraz_rapor_${new Date().toISOString().slice(0, 10)}.html`; a.click();
+  };
+
+  window.TopluDenetim = { ac, _satirlar: () => satirlar, _ic: { sorular, programOku, sayfalar } };
+})();
+
+</script>
+<script>document.getElementById("fotoOku").onclick = () => OkuyucuArayuz.ac(); document.getElementById("topluAc").onclick = () => TopluDenetim.ac();</script>
 <script id="pdfjs-kod" type="text/plain">/**
  * @licstart The following is the entire license notice for the
  * JavaScript code in this page
